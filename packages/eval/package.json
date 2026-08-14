@@ -1,0 +1,26 @@
+{
+  "name": "@dep/eval",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "eval": "tsx src/cli.ts",
+    "label-template": "tsx src/generate-label-template.ts"
+  },
+  "dependencies": {
+    "@dep/extract": "workspace:*",
+    "@dep/parse": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.16.10",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.3"
+  }
+}

@@ -1,0 +1,528 @@
+{
+  "instructions": "Fill in each null field with the exact value as it appears in the corresponding fixture file (fixtures/<documentType-plural>/<file>). Leave a field null only if it is genuinely absent from the document. For lineItems, push one object per row using the keys listed in lineItemFieldsHint (e.g. {\"description\": \"Widget\", \"quantity\": \"2\", \"unit_price\": \"5.00\", \"amount\": \"10.00\"}). At least 20 documents should be labeled before `pnpm eval` numbers are meaningful (BUILD-SPEC.md Phase 4).",
+  "documents": [
+    {
+      "documentType": "invoice",
+      "file": "AmazonWebServices.pdf",
+      "fields": {
+        "vendor_name": null,
+        "bill_to_name": null,
+        "invoice_number": null,
+        "invoice_date": null,
+        "due_date": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "invoice",
+      "file": "AzureInterior.pdf",
+      "fields": {
+        "vendor_name": null,
+        "bill_to_name": null,
+        "invoice_number": null,
+        "invoice_date": null,
+        "due_date": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "invoice",
+      "file": "coolblue1.pdf",
+      "fields": {
+        "vendor_name": null,
+        "bill_to_name": null,
+        "invoice_number": null,
+        "invoice_date": null,
+        "due_date": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "invoice",
+      "file": "coolblue2.pdf",
+      "fields": {
+        "vendor_name": null,
+        "bill_to_name": null,
+        "invoice_number": null,
+        "invoice_date": null,
+        "due_date": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "invoice",
+      "file": "FlipkartInvoice.pdf",
+      "fields": {
+        "vendor_name": null,
+        "bill_to_name": null,
+        "invoice_number": null,
+        "invoice_date": null,
+        "due_date": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "invoice",
+      "file": "free_fiber.pdf",
+      "fields": {
+        "vendor_name": null,
+        "bill_to_name": null,
+        "invoice_number": null,
+        "invoice_date": null,
+        "due_date": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "invoice",
+      "file": "NetpresseInvoice.pdf",
+      "fields": {
+        "vendor_name": null,
+        "bill_to_name": null,
+        "invoice_number": null,
+        "invoice_date": null,
+        "due_date": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "invoice",
+      "file": "oyo.pdf",
+      "fields": {
+        "vendor_name": null,
+        "bill_to_name": null,
+        "invoice_number": null,
+        "invoice_date": null,
+        "due_date": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "invoice",
+      "file": "QualityHosting.pdf",
+      "fields": {
+        "vendor_name": null,
+        "bill_to_name": null,
+        "invoice_number": null,
+        "invoice_date": null,
+        "due_date": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "invoice",
+      "file": "saeco.pdf",
+      "fields": {
+        "vendor_name": null,
+        "bill_to_name": null,
+        "invoice_number": null,
+        "invoice_date": null,
+        "due_date": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "invoice",
+      "file": "SammyMaystoneLinesTest.pdf",
+      "fields": {
+        "vendor_name": null,
+        "bill_to_name": null,
+        "invoice_number": null,
+        "invoice_date": null,
+        "due_date": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "purchase_order",
+      "file": "dc_gov_sample_po.pdf",
+      "fields": {
+        "po_number": null,
+        "po_date": null,
+        "vendor_name": null,
+        "buyer_name": null,
+        "ship_to_address": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "purchase_order",
+      "file": "gpo_simplified_purchase_agreement.pdf",
+      "fields": {
+        "po_number": null,
+        "po_date": null,
+        "vendor_name": null,
+        "buyer_name": null,
+        "ship_to_address": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "purchase_order",
+      "file": "nc_abc_sample_po.pdf",
+      "fields": {
+        "po_number": null,
+        "po_date": null,
+        "vendor_name": null,
+        "buyer_name": null,
+        "ship_to_address": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "purchase_order",
+      "file": "pa_emarketplace_sample_po.pdf",
+      "fields": {
+        "po_number": null,
+        "po_date": null,
+        "vendor_name": null,
+        "buyer_name": null,
+        "ship_to_address": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "unit_price",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "receipt",
+      "file": "000.jpg",
+      "fields": {
+        "merchant_name": null,
+        "transaction_date": null,
+        "receipt_number": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "receipt",
+      "file": "001.jpg",
+      "fields": {
+        "merchant_name": null,
+        "transaction_date": null,
+        "receipt_number": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "receipt",
+      "file": "002.jpg",
+      "fields": {
+        "merchant_name": null,
+        "transaction_date": null,
+        "receipt_number": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "receipt",
+      "file": "003.jpg",
+      "fields": {
+        "merchant_name": null,
+        "transaction_date": null,
+        "receipt_number": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "receipt",
+      "file": "004.jpg",
+      "fields": {
+        "merchant_name": null,
+        "transaction_date": null,
+        "receipt_number": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "receipt",
+      "file": "005.jpg",
+      "fields": {
+        "merchant_name": null,
+        "transaction_date": null,
+        "receipt_number": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "receipt",
+      "file": "006.jpg",
+      "fields": {
+        "merchant_name": null,
+        "transaction_date": null,
+        "receipt_number": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "receipt",
+      "file": "007.jpg",
+      "fields": {
+        "merchant_name": null,
+        "transaction_date": null,
+        "receipt_number": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "receipt",
+      "file": "008.jpg",
+      "fields": {
+        "merchant_name": null,
+        "transaction_date": null,
+        "receipt_number": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "receipt",
+      "file": "009.jpg",
+      "fields": {
+        "merchant_name": null,
+        "transaction_date": null,
+        "receipt_number": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "receipt",
+      "file": "010.jpg",
+      "fields": {
+        "merchant_name": null,
+        "transaction_date": null,
+        "receipt_number": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "amount"
+      ],
+      "lineItems": []
+    },
+    {
+      "documentType": "receipt",
+      "file": "011.jpg",
+      "fields": {
+        "merchant_name": null,
+        "transaction_date": null,
+        "receipt_number": null,
+        "subtotal": null,
+        "tax_amount": null,
+        "total_amount": null
+      },
+      "lineItemFieldsHint": [
+        "description",
+        "quantity",
+        "amount"
+      ],
+      "lineItems": []
+    }
+  ]
+}

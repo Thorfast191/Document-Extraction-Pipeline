@@ -1,0 +1,473 @@
+// Prisma schema for the Document Extraction Pipeline.
+// See docs/PLAN.md for the design rationale behind every table and index.
+//
+// Row-level security: every tenant-owned table below carries its own
+// tenant_id column (duplicated rather than reached via join) so RLS policies
+// can be simple `tenant_id = current_setting('app.tenant_id')` predicates.
+// Prisma does not manage RLS policies natively — they are applied via a raw
+// SQL migration immediately after `prisma migrate dev` (see
+// prisma/migrations/*_enable_row_level_security/migration.sql).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum FieldType {
+  STRING
+  NUMBER
+  DATE
+  CURRENCY
+  ENUM
+  BOOLEAN
+}
+
+enum DocumentStatus {
+  UPLOADED
+  PARSING
+  PARSED
+  EXTRACTING
+  EXTRACTED
+  VALIDATING
+  NEEDS_REVIEW
+  APPROVED
+  EXPORTED
+  FAILED
+}
+
+enum ExtractionStatus {
+  PENDING
+  AUTO_APPROVED
+  NEEDS_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum BlockType {
+  TEXT
+  HEADING
+  TABLE_CELL
+  IMAGE
+}
+
+enum RowKind {
+  ITEM
+  SUBTOTAL
+  BUNDLE_COMPONENT
+}
+
+enum ValidationStatus {
+  PASS
+  FAIL
+  NOT_APPLICABLE
+}
+
+enum ValidationSeverity {
+  INFO
+  WARNING
+  ERROR
+}
+
+enum ReviewStatus {
+  PENDING
+  IN_PROGRESS
+  DONE
+}
+
+enum ExportFormat {
+  CSV
+  JSON
+  WEBHOOK
+}
+
+model Tenant {
+  id        String   @id @default(cuid())
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  schemas   Schema[]
+  documents Document[]
+
+  @@map("tenants")
+}
+
+/// Global reference data — not tenant-scoped. The set of supported document
+/// types (invoice/purchase_order/receipt) is a platform concept; tenants
+/// customize *schemas* against a document type, not the type itself.
+model DocumentType {
+  id    String @id @default(cuid())
+  key   String @unique
+  label String
+
+  schemas   Schema[]
+  documents Document[]
+
+  @@map("document_types")
+}
+
+/// A tenant's client-defined field set for a document type. Never queried or
+/// mutated directly by extraction — extractions always resolve against a
+/// specific SchemaVersion, so editing a Schema (creating a new version) can
+/// never change what an already-created extraction means.
+model Schema {
+  id             String   @id @default(cuid())
+  tenantId       String   @map("tenant_id")
+  documentTypeId String   @map("document_type_id")
+  name           String
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  tenant       Tenant          @relation(fields: [tenantId], references: [id])
+  documentType DocumentType    @relation(fields: [documentTypeId], references: [id])
+  versions     SchemaVersion[]
+
+  /// A tenant looks up "the schema for my invoices" by (tenant, doc type) —
+  /// this covers that lookup and the schema-editor listing directly.
+  @@index([tenantId, documentTypeId])
+  @@map("schemas")
+}
+
+/// Immutable-once-created version of a Schema's field set. `isActive` marks
+/// the version new extraction jobs should use; past extractions keep
+/// pointing at whatever version was active when they were created.
+model SchemaVersion {
+  id        String   @id @default(cuid())
+  tenantId  String   @map("tenant_id")
+  schemaId  String   @map("schema_id")
+  version   Int
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  schema      Schema       @relation(fields: [schemaId], references: [id])
+  fields      Field[]
+  extractions Extraction[]
+  exports     Export[]
+
+  /// Version numbers are unique per schema and always looked up together.
+  @@unique([schemaId, version])
+  /// "give me the active version for this schema" is the hot path for every
+  /// new extraction job.
+  @@index([schemaId, isActive])
+  @@map("schema_versions")
+}
+
+/// One field definition within a schema version. `groupKey` drives the
+/// extraction batching strategy in docs/PLAN.md §2 — fields sharing a
+/// groupKey are extracted together in one model call.
+model Field {
+  id              String    @id @default(cuid())
+  tenantId        String    @map("tenant_id")
+  schemaVersionId String    @map("schema_version_id")
+  key             String
+  label           String
+  type            FieldType
+  required        Boolean   @default(false)
+  isLineItem      Boolean   @default(false) @map("is_line_item")
+  groupKey        String    @map("group_key")
+  neverWrong      Boolean   @default(false) @map("never_wrong")
+
+  schemaVersion    SchemaVersion             @relation(fields: [schemaVersionId], references: [id])
+  extractionFields ExtractionField[]
+  lineItemValues   ExtractionLineItemValue[]
+
+  /// A field's key is unique within its schema version; "all fields for this
+  /// version" (to build an extraction job) is the most common query.
+  @@unique([schemaVersionId, key])
+  @@map("fields")
+}
+
+model Document {
+  id               String         @id @default(cuid())
+  tenantId         String         @map("tenant_id")
+  documentTypeId   String         @map("document_type_id")
+  originalFilename String         @map("original_filename")
+  storageUri       String         @map("storage_uri")
+  status           DocumentStatus @default(UPLOADED)
+  uploadedAt       DateTime       @default(now()) @map("uploaded_at")
+  pageCount        Int?           @map("page_count")
+  /// Set when status is FAILED — corrupt/encrypted/empty files and missing
+  /// schema config must fail with a clear admin-facing message, not a bare
+  /// status (docs/BUILD-SPEC.md Gate 7).
+  failureReason    String?        @map("failure_reason")
+
+  tenant       Tenant       @relation(fields: [tenantId], references: [id])
+  documentType DocumentType @relation(fields: [documentTypeId], references: [id])
+  pages        Page[]
+  extractions  Extraction[]
+  evalLabels   EvalLabel[]
+  llmCalls     LlmCall[]
+
+  /// The upload/review dashboard lists documents per tenant filtered by
+  /// status and ordered by recency — this covers that query directly.
+  @@index([tenantId, status, uploadedAt])
+  @@map("documents")
+}
+
+model Page {
+  id         String  @id @default(cuid())
+  tenantId   String  @map("tenant_id")
+  documentId String  @map("document_id")
+  pageNumber Int     @map("page_number")
+  width      Float
+  height     Float
+  imageUri   String? @map("image_uri")
+
+  document Document @relation(fields: [documentId], references: [id])
+  blocks   Block[]
+
+  /// Rendering a document's pages in order is the only access pattern; the
+  /// uniqueness also guards against duplicate-page bugs on reprocessing.
+  @@unique([documentId, pageNumber])
+  @@map("pages")
+}
+
+model Block {
+  id                String    @id @default(cuid())
+  tenantId          String    @map("tenant_id")
+  pageId            String    @map("page_id")
+  documentId        String    @map("document_id")
+  blockKey          String    @map("block_key")
+  type              BlockType
+  text              String?
+  readingOrderIndex Int       @map("reading_order_index")
+  bboxX             Float     @map("bbox_x")
+  bboxY             Float     @map("bbox_y")
+  bboxWidth         Float     @map("bbox_width")
+  bboxHeight        Float     @map("bbox_height")
+
+  page Page @relation(fields: [pageId], references: [id])
+
+  /// Grounding a field walks a page's blocks in reading order.
+  @@index([pageId, readingOrderIndex])
+  /// `blockKey` is the deterministic id (CLAUDE.md: stable block ids across
+  /// reprocessing) — this lets the parser upsert by (documentId, blockKey)
+  /// instead of blind-inserting duplicates on reprocess.
+  @@unique([documentId, blockKey])
+  @@map("blocks")
+}
+
+model Extraction {
+  id                String           @id @default(cuid())
+  tenantId          String           @map("tenant_id")
+  documentId        String           @map("document_id")
+  schemaVersionId   String           @map("schema_version_id")
+  status            ExtractionStatus @default(PENDING)
+  createdAt         DateTime         @default(now()) @map("created_at")
+  reprocessedFromId String?          @map("reprocessed_from_id")
+
+  document        Document      @relation(fields: [documentId], references: [id])
+  schemaVersion   SchemaVersion @relation(fields: [schemaVersionId], references: [id])
+  reprocessedFrom Extraction?   @relation("Reprocessing", fields: [reprocessedFromId], references: [id])
+  reprocessedBy   Extraction[]  @relation("Reprocessing")
+
+  fields      ExtractionField[]
+  lineItems   ExtractionLineItem[]
+  validations Validation[]
+  reviewItems ReviewItem[]
+  exports     Export[]
+  llmCalls    LlmCall[]
+
+  /// "give me the latest extraction for this document" (reprocessing must
+  /// replace, not duplicate) and status-filtered review/export queues both
+  /// key off this.
+  @@index([documentId, createdAt])
+  @@index([tenantId, status])
+  @@map("extractions")
+}
+
+model LlmCall {
+  id                String   @id @default(cuid())
+  tenantId          String   @map("tenant_id")
+  documentId        String   @map("document_id")
+  extractionId      String?  @map("extraction_id")
+  /// e.g. a field groupKey, "line_items", or "classify" — what the call was for.
+  purpose           String
+  model             String
+  attempts          Int
+  durationMs        Int      @map("duration_ms")
+  promptTokens      Int?     @map("prompt_tokens")
+  completionTokens  Int?     @map("completion_tokens")
+  /// Always 0 today (local Ollama) — see packages/extract/src/client.ts.
+  costUsd           Float    @map("cost_usd")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  document   Document    @relation(fields: [documentId], references: [id])
+  extraction Extraction? @relation(fields: [extractionId], references: [id])
+
+  /// Cost-per-document admin report (docs/BUILD-SPEC.md Gate 7) aggregates by document_id.
+  @@index([documentId])
+  @@map("llm_calls")
+}
+
+model ExtractionField {
+  id                          String  @id @default(cuid())
+  tenantId                    String  @map("tenant_id")
+  extractionId                String  @map("extraction_id")
+  fieldId                     String  @map("field_id")
+  value                       String?
+  normalizedValue             String? @map("normalized_value")
+  confidence                  Float?
+  grounded                    Boolean @default(false)
+  pageId                      String? @map("page_id")
+  bboxX                       Float?  @map("bbox_x")
+  bboxY                       Float?  @map("bbox_y")
+  bboxWidth                   Float?  @map("bbox_width")
+  bboxHeight                  Float?  @map("bbox_height")
+  modelSelfReportedConfidence Float?  @map("model_self_reported_confidence")
+
+  extraction Extraction @relation(fields: [extractionId], references: [id])
+  field      Field      @relation(fields: [fieldId], references: [id])
+
+  /// One value per field per extraction; also the primary join for
+  /// rendering a record and for the review UI to fetch a single field.
+  @@unique([extractionId, fieldId])
+  @@map("extraction_fields")
+}
+
+/// A single line-item row. Deliberately not a fixed-column table — real
+/// invoices/POs/receipts in the fixture set used 0–8 columns with no shared
+/// naming vocabulary — so columns live in ExtractionLineItemValue instead.
+model ExtractionLineItem {
+  id               String  @id @default(cuid())
+  tenantId         String  @map("tenant_id")
+  extractionId     String  @map("extraction_id")
+  rowIndex         Int     @map("row_index")
+  rowKind          RowKind @default(ITEM) @map("row_kind")
+  parentLineItemId String? @map("parent_line_item_id")
+  pageId           String? @map("page_id")
+  bboxX            Float?  @map("bbox_x")
+  bboxY            Float?  @map("bbox_y")
+  bboxWidth        Float?  @map("bbox_width")
+  bboxHeight       Float?  @map("bbox_height")
+
+  extraction Extraction               @relation(fields: [extractionId], references: [id])
+  parent     ExtractionLineItem?      @relation("LineItemNesting", fields: [parentLineItemId], references: [id])
+  children   ExtractionLineItem[]     @relation("LineItemNesting")
+  values     ExtractionLineItemValue[]
+
+  /// Rendering a table means fetching all rows for an extraction in order.
+  @@index([extractionId, rowIndex])
+  @@map("extraction_line_items")
+}
+
+model ExtractionLineItemValue {
+  id              String  @id @default(cuid())
+  tenantId        String  @map("tenant_id")
+  lineItemId      String  @map("line_item_id")
+  fieldId         String  @map("field_id")
+  value           String?
+  normalizedValue String? @map("normalized_value")
+  confidence      Float?
+  grounded        Boolean @default(false)
+  bboxX           Float?  @map("bbox_x")
+  bboxY           Float?  @map("bbox_y")
+  bboxWidth       Float?  @map("bbox_width")
+  bboxHeight      Float?  @map("bbox_height")
+
+  lineItem ExtractionLineItem @relation(fields: [lineItemId], references: [id])
+  field    Field              @relation(fields: [fieldId], references: [id])
+
+  /// One value per field per row; also how a row's cells are assembled.
+  @@unique([lineItemId, fieldId])
+  @@map("extraction_line_item_values")
+}
+
+model Validation {
+  id              String             @id @default(cuid())
+  tenantId        String             @map("tenant_id")
+  extractionId    String             @map("extraction_id")
+  ruleKey         String             @map("rule_key")
+  status          ValidationStatus
+  severity        ValidationSeverity
+  message         String?
+  relatedFieldIds String[]           @map("related_field_ids")
+  createdAt       DateTime           @default(now()) @map("created_at")
+
+  extraction Extraction @relation(fields: [extractionId], references: [id])
+
+  /// Loading all validation results for an extraction (to compute
+  /// confidence and decide review routing) is the only access pattern.
+  @@index([extractionId])
+  @@map("validations")
+}
+
+model ReviewItem {
+  id           String       @id @default(cuid())
+  tenantId     String       @map("tenant_id")
+  extractionId String       @map("extraction_id")
+  status       ReviewStatus @default(PENDING)
+  assignedTo   String?      @map("assigned_to")
+  priority     Int          @default(0)
+  createdAt    DateTime     @default(now()) @map("created_at")
+
+  extraction  Extraction   @relation(fields: [extractionId], references: [id])
+  corrections Correction[]
+
+  /// The review queue is: pending items for this tenant, ordered by
+  /// priority (lowest-confidence-first by default per docs/PLAN.md §3).
+  @@index([tenantId, status, priority])
+  @@map("review_items")
+}
+
+model Correction {
+  id                 String   @id @default(cuid())
+  tenantId           String   @map("tenant_id")
+  reviewItemId       String   @map("review_item_id")
+  extractionFieldId  String?  @map("extraction_field_id")
+  lineItemValueId    String?  @map("line_item_value_id")
+  originalValue      String?  @map("original_value")
+  correctedValue     String?  @map("corrected_value")
+  correctedBy        String   @map("corrected_by")
+  correctedAt        DateTime @default(now()) @map("corrected_at")
+
+  reviewItem ReviewItem @relation(fields: [reviewItemId], references: [id])
+
+  /// Every correction is persisted as the training signal / accuracy record
+  /// (CLAUDE.md) — this supports "correction history for this review item"
+  /// and, transitively, per-document audit.
+  @@index([reviewItemId])
+  @@map("corrections")
+}
+
+model Export {
+  id              String       @id @default(cuid())
+  tenantId        String       @map("tenant_id")
+  extractionId    String       @map("extraction_id")
+  schemaVersionId String       @map("schema_version_id")
+  format          ExportFormat
+  exportedAt      DateTime     @default(now()) @map("exported_at")
+  payloadUri      String       @map("payload_uri")
+  checksum        String
+
+  extraction    Extraction    @relation(fields: [extractionId], references: [id])
+  schemaVersion SchemaVersion @relation(fields: [schemaVersionId], references: [id])
+
+  /// "has this extraction already been exported, and as what" is checked
+  /// before every export run; checksum backs the byte-identical re-export
+  /// gate in Phase 6.
+  @@index([extractionId])
+  @@map("exports")
+}
+
+model EvalLabel {
+  id               String   @id @default(cuid())
+  tenantId         String   @map("tenant_id")
+  documentId       String   @map("document_id")
+  fieldKey         String   @map("field_key")
+  isLineItem       Boolean  @default(false) @map("is_line_item")
+  lineItemRowIndex Int?     @map("line_item_row_index")
+  labelValue       String?  @map("label_value")
+  labelledBy       String   @map("labelled_by")
+  labelledAt       DateTime @default(now()) @map("labelled_at")
+
+  document Document @relation(fields: [documentId], references: [id])
+
+  /// `pnpm eval` loads every label for a document in one query, then diffs
+  /// against the extraction's fields by fieldKey. Not a hard FK to Field so
+  /// labels can predate the schema version they're eventually compared to.
+  @@index([documentId])
+  @@map("eval_labels")
+}

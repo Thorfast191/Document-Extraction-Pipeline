@@ -1,0 +1,24 @@
+{
+  "name": "document-extraction-pipeline",
+  "private": true,
+  "version": "0.0.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm --filter web dev",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "lint": "pnpm -r --if-present run lint",
+    "test": "vitest run",
+    "eval": "pnpm --filter @dep/eval run eval",
+    "db:migrate": "pnpm --filter @dep/db exec prisma migrate dev",
+    "db:seed": "pnpm --filter @dep/db run seed",
+    "db:backup": "pnpm --filter @dep/db run backup",
+    "db:restore": "pnpm --filter @dep/db run restore",
+    "worker": "pnpm --filter web run worker"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.4"
+  }
+}

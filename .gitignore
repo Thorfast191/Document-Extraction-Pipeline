@@ -1,0 +1,15 @@
+node_modules/
+dist/
+build/
+.next/
+coverage/
+*.log
+.env
+.env.*
+.turbo/
+.DS_Store
+.debug-output/
+.eval-output/
+/storage/
+/backups/
+*.tsbuildinfo

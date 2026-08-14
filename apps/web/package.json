@@ -1,0 +1,31 @@
+{
+  "name": "web",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "seed:review-demo": "tsx scripts/seed-review-demo.ts",
+    "worker": "tsx scripts/worker.ts"
+  },
+  "dependencies": {
+    "@dep/db": "workspace:*",
+    "@dep/extract": "workspace:*",
+    "@dep/parse": "workspace:*",
+    "@dep/review": "workspace:*",
+    "@dep/schema": "workspace:*",
+    "@dep/validate": "workspace:*",
+    "next": "^14.2.15",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^20.16.10",
+    "@types/react": "^18.3.11",
+    "@types/react-dom": "^18.3.0",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.3"
+  }
+}

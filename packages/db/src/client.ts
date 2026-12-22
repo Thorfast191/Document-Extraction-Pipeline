@@ -1,42 +1,66 @@
 import { PrismaClient, Prisma } from "@prisma/client";
+import { assertRestrictedUrl, assertRoleObeysRls } from "./safety.js";
 
 export * from "@prisma/client";
 
-/**
- * Admin client — connects using DATABASE_URL, which points at the
- * migration/seed role (table owner or superuser) and therefore BYPASSES
- * row-level security entirely. Use only for migrations, seeding, and admin
- * tooling. Never for request-scoped or tenant-facing queries.
- */
-export const adminPrisma = new PrismaClient();
-
-/**
- * Application client — connects using APP_DATABASE_URL, a non-superuser,
- * non-owner role that Postgres row-level security policies actually apply
- * to. Never call this directly outside of `withTenant`.
- */
-const appPrisma = new PrismaClient({
-  datasourceUrl: process.env.APP_DATABASE_URL,
-});
-
 export type TenantScopedClient = Prisma.TransactionClient;
 
+type Slot = "app" | "auth";
+const ENV_NAME: Record<Slot, "APP_DATABASE_URL" | "AUTH_DATABASE_URL"> = {
+  app: "APP_DATABASE_URL",
+  auth: "AUTH_DATABASE_URL",
+};
+
+// Kept on globalThis so Next.js hot reloads reuse connections instead of leaking them.
+const store = globalThis as typeof globalThis & {
+  __depClients?: Partial<Record<Slot, PrismaClient>>;
+  __depVerified?: Partial<Record<Slot, Promise<void>>>;
+};
+
+function client(slot: Slot): PrismaClient {
+  const clients = (store.__depClients ??= {});
+  const name = ENV_NAME[slot];
+  return (clients[slot] ??= new PrismaClient({
+    datasourceUrl: assertRestrictedUrl(name, process.env[name], process.env.DATABASE_URL),
+  }));
+}
+
+/** Checks once per process that the role cannot bypass RLS. A failed check is retried, never cached. */
+function verified(slot: Slot): Promise<void> {
+  const checks = (store.__depVerified ??= {});
+  return (checks[slot] ??= assertRoleObeysRls(ENV_NAME[slot], client(slot)).catch((err: unknown) => {
+    delete checks[slot];
+    throw err;
+  }));
+}
+
+/** Throws unless both restricted connections are present and safe. Called at startup. */
+export async function assertSafeDatabaseConfig(): Promise<void> {
+  await Promise.all([verified("app"), verified("auth")]);
+}
+
 /**
- * Runs `fn` against the RLS-restricted application role with the Postgres
- * session variable `app.tenant_id` set for the duration of one transaction,
- * so every query inside `fn` is scoped to `tenantId` by row-level security.
- * See prisma/migrations/*_enable_row_level_security/migration.sql for the
- * policies this depends on.
+ * Login, team and rate-limit data, as the `dep_auth` role. That role has no
+ * access to invoice data, and `dep_app` has none to these tables.
+ */
+export function authDb(): PrismaClient {
+  return client("auth");
+}
+
+/**
+ * Runs `fn` as the `dep_app` role with `app.tenant_id` set for one transaction,
+ * so row-level security scopes every query inside it to `tenantId`.
  *
- * `set_config` (a function call) is used instead of `SET LOCAL app.tenant_id
- * = ...` (a statement) specifically because it accepts a bound parameter —
- * `SET` does not, which would otherwise make this an injection risk.
+ * `tenantId` must come from the server-side session (or from the worker's
+ * queue), never from the browser. `set_config` is used because `SET LOCAL`
+ * does not accept a bound parameter.
  */
 export async function withTenant<T>(
   tenantId: string,
   fn: (tx: TenantScopedClient) => Promise<T>,
 ): Promise<T> {
-  return appPrisma.$transaction(async (tx) => {
+  await verified("app");
+  return client("app").$transaction(async (tx) => {
     await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
     return fn(tx);
   });

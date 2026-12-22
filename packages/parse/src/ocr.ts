@@ -1,5 +1,12 @@
+import { createRequire } from "node:module";
+import path from "node:path";
 import { createWorker } from "tesseract.js";
 import type { PositionedItem } from "./layout.js";
+
+const LANGUAGE_DIR = path.join(
+  path.dirname(createRequire(import.meta.url).resolve("@tesseract.js-data/eng/package.json")),
+  "4.0.0_best_int",
+);
 
 export interface OcrResult {
   words: PositionedItem[];
@@ -24,7 +31,9 @@ export async function runOcrOnImageSafe(imagePath: string): Promise<OcrOutcome> 
  * all (CLAUDE.md: scanned pages route to OCR, never silently dropped).
  */
 export async function runOcrOnImage(imagePath: string): Promise<OcrResult> {
-  const worker = await createWorker("eng");
+  // The language file ships with the app. The library would otherwise download
+  // it from a public server the first time it is used.
+  const worker = await createWorker("eng", 1, { langPath: LANGUAGE_DIR, cacheMethod: "none" });
   try {
     const { data } = await worker.recognize(imagePath, {}, { blocks: true });
     const words: PositionedItem[] = [];

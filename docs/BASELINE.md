@@ -89,10 +89,16 @@ Each was reproduced by running it, except where marked "read in code".
 13. **Backups leave out page images and exports.** (Phase 6; read in code)
 14. **The worker logs file names.** (Before production)
 
-## Fixed in this phase
+## Status after Phase 2 (2026-12-23)
+
+Fixed: 1 to 5, 8, 9 and 11 to 14 above. No known advisory is left in production
+dependencies (`pnpm audit --prod`). Item 10 is half fixed: a document that fails is now
+marked "Could not read" instead of being stuck, but it is not retried yet.
+
+## Fixed in Phase 1
 
 - Nothing created the `dep_app` role, so the runbook failed on a new database. Added
-  `packages/db/scripts/create-app-role.sql`.
+  `packages/db/scripts/create-app-role.sql`, since renamed to `create-roles.sql`.
 - The documented restore command failed because of an extra `--`.
 - `pg_dump` older than the server stops the backup. Documented `PG_BIN_DIR`.
 - The link printed by `seed:review-demo` opened an error page.

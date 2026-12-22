@@ -1,7 +1,6 @@
-import { readFile } from "node:fs/promises";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { adminPrisma } from "@dep/db";
-import { exportExtraction } from "./index.js";
+import { adminPrisma } from "@dep/db/admin";
+import { csvCell, exportDocuments } from "./index.js";
 
 /**
  * Exercises real CSV/JSON export against the database: an extraction with
@@ -12,6 +11,7 @@ import { exportExtraction } from "./index.js";
  */
 describe("export", () => {
   let tenantId: string;
+  let documentId: string;
   let extractionId: string;
 
   beforeAll(async () => {
@@ -75,6 +75,7 @@ describe("export", () => {
       },
     });
 
+    documentId = document.id;
     const extraction = await adminPrisma.extraction.create({
       data: { tenantId, documentId: document.id, schemaVersionId: schemaVersion.id, status: "APPROVED" },
     });
@@ -106,6 +107,7 @@ describe("export", () => {
   });
 
   afterAll(async () => {
+    await adminPrisma.auditEvent.deleteMany({ where: { tenantId } });
     await adminPrisma.export.deleteMany({ where: { tenantId } });
     await adminPrisma.extractionLineItemValue.deleteMany({ where: { tenantId } });
     await adminPrisma.extractionLineItem.deleteMany({ where: { tenantId } });
@@ -119,37 +121,64 @@ describe("export", () => {
     await adminPrisma.$disconnect();
   });
 
-  it("exports JSON with deterministic field/line-item ordering", async () => {
-    const result = await exportExtraction(extractionId, tenantId, "JSON");
-    expect(result.format).toBe("JSON");
+  async function exportAs(format: "CSV" | "JSON"): Promise<{ text: string; checksum: string }> {
+    const outcome = await exportDocuments({ tenantId, documentIds: [documentId], format, exportedBy: "owner@example.com" });
+    if (!outcome.ok) throw new Error(outcome.kind);
+    return { text: outcome.content.toString("utf8"), checksum: outcome.checksum };
+  }
 
-    const content = JSON.parse(await readFile(result.payloadUri, "utf8"));
-    expect(content.fields.map((f: { key: string }) => f.key)).toEqual(["total_amount"]);
-    expect(content.lineItems).toHaveLength(2);
-    expect(content.lineItems[0].values.map((v: { key: string }) => v.key)).toEqual(["amount", "description"]);
-    expect(content.lineItems[0].values.find((v: { key: string }) => v.key === "description").value).toBe("Widget");
+  it("exports JSON with deterministic field/line-item ordering, and records who exported it", async () => {
+    const { text, checksum } = await exportAs("JSON");
+    const [invoice] = JSON.parse(text).invoices;
+    expect(invoice.fields.map((f: { key: string }) => f.key)).toEqual(["total_amount"]);
+    expect(invoice.lineItems).toHaveLength(2);
+    expect(invoice.lineItems[0].values.map((v: { key: string }) => v.key)).toEqual(["description", "amount"]);
+    expect(invoice.lineItems[0].values[0].value).toBe("Widget");
+    expect(text).not.toContain(tenantId);
 
-    const exportRow = await adminPrisma.export.findFirst({ where: { extractionId, format: "JSON" } });
-    expect(exportRow?.checksum).toBe(result.checksum);
+    const row = await adminPrisma.export.findFirst({ where: { extractionId, format: "JSON" } });
+    expect(row).toMatchObject({ checksum, exportedBy: "owner@example.com" });
   });
 
   it("exports CSV with header fields repeated per line-item row and correct quoting", async () => {
-    const result = await exportExtraction(extractionId, tenantId, "CSV");
-    const content = await readFile(result.payloadUri, "utf8");
-    const lines = content.trim().split("\n");
-
-    expect(lines[0]).toBe("total_amount,line_item_amount,line_item_description,line_item_row_index");
-    expect(lines[1]).toBe("150.00,100.00,Widget,0");
-    expect(lines[2]).toBe('150.00,50.00,"Gadget, deluxe",1');
+    const { text } = await exportAs("CSV");
+    expect(text).toBe(
+      "\uFEFFfile_name,total_amount,line_number,line_item_description,line_item_amount\r\n" +
+        "export-flow-test.pdf,150.00,1,Widget,100.00\r\n" +
+        'export-flow-test.pdf,150.00,2,"Gadget, deluxe",50.00\r\n',
+    );
   });
 
   it("re-exporting an unchanged extraction is byte-identical (re-export gate)", async () => {
-    const first = await exportExtraction(extractionId, tenantId, "JSON");
-    const second = await exportExtraction(extractionId, tenantId, "JSON");
-    expect(second.checksum).toBe(first.checksum);
+    expect((await exportAs("JSON")).checksum).toBe((await exportAs("JSON")).checksum);
+    expect((await exportAs("CSV")).checksum).toBe((await exportAs("CSV")).checksum);
+  });
 
-    const exportRows = await adminPrisma.export.findMany({ where: { extractionId, format: "JSON" } });
-    expect(exportRows.length).toBeGreaterThanOrEqual(2);
-    expect(new Set(exportRows.map((r) => r.checksum)).size).toBe(1);
+  it("refuses documents that are not approved or do not exist", async () => {
+    const run = (documentIds: string[]) => exportDocuments({ tenantId, documentIds, format: "CSV", exportedBy: "x" });
+    await adminPrisma.document.update({ where: { id: documentId }, data: { status: "NEEDS_REVIEW" } });
+    expect(await run([documentId])).toEqual({ ok: false, kind: "NOT_APPROVED" });
+    await adminPrisma.document.update({ where: { id: documentId }, data: { status: "APPROVED" } });
+    expect(await run([documentId, "missing"])).toEqual({ ok: false, kind: "NOT_FOUND" });
+  });
+});
+
+describe("csvCell", () => {
+  it.each([
+    ["=1+1", "'=1+1"],
+    ["=HYPERLINK(\"http://evil\",\"x\")", "\"'=HYPERLINK(\"\"http://evil\"\",\"\"x\"\")\""],
+    ["+1+cmd|' /C calc'!A0", "'+1+cmd|' /C calc'!A0"],
+    ["-2+3+cmd", "'-2+3+cmd"],
+    ["@SUM(A1)", "'@SUM(A1)"],
+    ["  =1+1", "'  =1+1"],
+    ["\t=1+1", "\"'\t=1+1\""],
+    ["\r=1", "\"'\r=1\""],
+    ["\uFF1D1+1", "'\uFF1D1+1"],
+  ])("makes %j harmless", (input, expected) => {
+    expect(csvCell(input)).toBe(expected);
+  });
+
+  it.each(["-12.50", "+8801700000000", "-1.234,50", "Widget", "", "a=b", "INV-001"])("leaves %j readable", (input) => {
+    expect(csvCell(input).replace(/^"|"$/g, "")).toBe(input);
   });
 });

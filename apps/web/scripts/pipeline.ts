@@ -1,7 +1,6 @@
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { withTenant } from "@dep/db";
-import { parseDocument, type ParsedDocument } from "@dep/parse";
+import { parseDocumentIsolated, type ParsedDocument, type ParseFailureKind } from "@dep/parse";
 import {
   extractFieldGroup,
   extractLineItems,
@@ -13,17 +12,29 @@ import {
 import { getActiveSchemaVersion, type ResolvedField } from "@dep/schema";
 import { validateExtraction, type ValidatableDocumentType, type ValidationResult } from "@dep/validate";
 import { enqueueForReview } from "@dep/review";
+import { documentKey, storageKey, storagePath } from "@dep/storage";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, "../../../");
-const PARSE_OUTPUT_ROOT = path.join(REPO_ROOT, "storage", "parsed");
+const MAX_PAGES = 20;
+const PARSE_TIMEOUT_MS = 120_000;
 
+/** Older documents have no stored type; theirs comes from the extension we gave the file. */
 const MIME_BY_EXT: Record<string, string> = {
   ".pdf": "application/pdf",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".png": "image/png",
-  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+};
+
+/** What the user is told. The technical reason stays out of the page and out of the logs. */
+const FAILURE_TEXT: Record<ParseFailureKind | "NO_SCHEMA", string> = {
+  EMPTY_FILE: "This file is empty. Upload it again.",
+  ENCRYPTED: "This PDF is protected with a password. Save a copy without the password and upload that.",
+  CORRUPT: "This file is damaged and cannot be opened. Export it again and upload the new copy.",
+  UNSUPPORTED_TYPE: "Only PDF, JPG and PNG files can be read.",
+  TOO_MANY_PAGES: `This file has more than ${MAX_PAGES} pages. Upload only the invoice pages.`,
+  TIMEOUT: "This file took too long to read. Try a simpler or smaller copy.",
+  UNKNOWN: "This file could not be read. Try exporting it again as a PDF.",
+  NO_SCHEMA: "Your account is not set up to read this type of document.",
 };
 
 /**
@@ -38,7 +49,7 @@ const DOCUMENT_AVERAGE_AUTO_APPROVE_MIN = 0.9;
 
 export type PipelineOutcome =
   | { ok: true; extractionId: string; extractionStatus: "AUTO_APPROVED" | "NEEDS_REVIEW" }
-  | { ok: false; kind: string; reason: string };
+  | { ok: false; kind: keyof typeof FAILURE_TEXT };
 
 /**
  * The missing "worker" logic (CLAUDE.md: `pnpm worker`): parse -> resolve
@@ -66,43 +77,34 @@ export async function runExtractionPipeline(tenantId: string, documentId: string
   );
 
   const schemaVersion = await getActiveSchemaVersion({ tenantId, documentTypeId: document.documentTypeId });
-  if (!schemaVersion) {
-    const reason = `No active schema is configured for document type "${document.documentType.key}".`;
-    await failDocument(tenantId, documentId, reason);
-    return { ok: false, kind: "NO_SCHEMA", reason };
-  }
+  if (!schemaVersion) return failDocument(tenantId, documentId, "NO_SCHEMA");
 
   await withTenant(tenantId, (tx) =>
     tx.document.update({ where: { id: documentId }, data: { status: "PARSING", failureReason: null } }),
   );
 
-  const storageUri = path.isAbsolute(document.storageUri)
-    ? document.storageUri
-    : path.join(REPO_ROOT, document.storageUri);
-  const mimeType = MIME_BY_EXT[path.extname(storageUri).toLowerCase()];
-  if (!mimeType) {
-    const reason = `Unrecognized file extension: "${path.extname(storageUri)}".`;
-    await failDocument(tenantId, documentId, reason);
-    return { ok: false, kind: "UNSUPPORTED_TYPE", reason };
-  }
+  const storageUri = storagePath(document.storageUri);
+  const mimeType = document.mimeType ?? MIME_BY_EXT[path.extname(storageUri).toLowerCase()];
+  if (!mimeType) return failDocument(tenantId, documentId, "UNSUPPORTED_TYPE");
 
-  const outputDir = path.join(PARSE_OUTPUT_ROOT, tenantId, documentId);
-  const parseOutcome = await parseDocument({ storageUri, mimeType, outputDir });
-  if (!parseOutcome.ok) {
-    await failDocument(tenantId, documentId, `[${parseOutcome.kind}] ${parseOutcome.reason}`);
-    return { ok: false, kind: parseOutcome.kind, reason: parseOutcome.reason };
-  }
+  const outputDir = storagePath(path.join(documentKey(tenantId, documentId), "pages"));
+  const parseOutcome = await parseDocumentIsolated(
+    { storageUri, mimeType, outputDir, maxPages: MAX_PAGES },
+    { timeoutMs: PARSE_TIMEOUT_MS },
+  );
+  if (!parseOutcome.ok) return failDocument(tenantId, documentId, parseOutcome.kind);
   const parsed = parseOutcome.document;
 
   const pageRows = await withTenant(tenantId, (tx) =>
     Promise.all(
-      parsed.pages.map((p) =>
-        tx.page.upsert({
+      parsed.pages.map((p) => {
+        const page = { width: p.width, height: p.height, imageUri: p.imageUri && storageKey(p.imageUri) };
+        return tx.page.upsert({
           where: { documentId_pageNumber: { documentId, pageNumber: p.pageNumber } },
-          create: { tenantId, documentId, pageNumber: p.pageNumber, width: p.width, height: p.height, imageUri: p.imageUri },
-          update: { width: p.width, height: p.height, imageUri: p.imageUri },
-        }),
-      ),
+          create: { tenantId, documentId, pageNumber: p.pageNumber, ...page },
+          update: page,
+        });
+      }),
     ),
   );
   const pageIdByNumber = new Map(pageRows.map((p) => [p.pageNumber, p.id]));
@@ -357,8 +359,13 @@ function confidenceForField(
   });
 }
 
-async function failDocument(tenantId: string, documentId: string, reason: string): Promise<void> {
+async function failDocument(
+  tenantId: string,
+  documentId: string,
+  kind: keyof typeof FAILURE_TEXT,
+): Promise<PipelineOutcome> {
   await withTenant(tenantId, (tx) =>
-    tx.document.update({ where: { id: documentId }, data: { status: "FAILED", failureReason: reason } }),
+    tx.document.update({ where: { id: documentId }, data: { status: "FAILED", failureReason: FAILURE_TEXT[kind] } }),
   );
+  return { ok: false, kind };
 }

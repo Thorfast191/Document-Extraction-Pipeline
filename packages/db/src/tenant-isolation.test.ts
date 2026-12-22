@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { adminPrisma, withTenant } from "./client.js";
+import { adminPrisma } from "./admin.js";
+import { withTenant } from "./client.js";
 
 /**
  * Proves row-level security actually isolates tenants when queried through

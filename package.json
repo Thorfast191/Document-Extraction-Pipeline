@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.0.0",
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "dev": "pnpm --filter web dev",
@@ -15,10 +15,12 @@
     "db:seed": "pnpm --filter @dep/db run seed",
     "db:backup": "pnpm --filter @dep/db run backup",
     "db:restore": "pnpm --filter @dep/db run restore",
-    "worker": "pnpm --filter web run worker"
+    "worker": "pnpm --filter web run worker",
+    "company:create": "pnpm --filter web run company:create"
   },
   "devDependencies": {
     "typescript": "^5.6.3",
-    "vitest": "^2.1.4"
-  }
+    "vitest": "^5.1.2"
+  },
+  "packageManager": "pnpm@11.24.0"
 }

@@ -2,20 +2,17 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { storageRoot } from "@dep/storage";
+import { connectionFor, toolError } from "./connection.js";
 import { resolvePgBinary } from "./pg-binary.js";
 
 const execFileAsync = promisify(execFile);
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, "../../../");
-const UPLOADS_DIR = path.join(REPO_ROOT, "storage", "uploads");
-
 interface BackupManifest {
   createdAt: string;
   dbDump: string;
-  uploadsIncluded: boolean;
+  filesIncluded: boolean;
 }
 
 /**
@@ -56,8 +53,8 @@ async function main(): Promise<void> {
   if (!confirmed) {
     console.log(`[restore] DRY RUN — nothing was changed. This would:`);
     console.log(`[restore]   1. DROP and recreate every object in the database at DATABASE_URL, from ${dumpPath}`);
-    if (manifest.uploadsIncluded) {
-      console.log(`[restore]   2. Overwrite ${UPLOADS_DIR} with the contents of ${path.join(backupDir, "uploads")}`);
+    if (manifest.filesIncluded) {
+      console.log(`[restore]   2. Overwrite ${storageRoot()} with the contents of ${path.join(backupDir, "files")}`);
     }
     console.log(`[restore] Re-run with --yes to actually do this.`);
     return;
@@ -65,17 +62,21 @@ async function main(): Promise<void> {
 
   const pgRestore = resolvePgBinary("pg_restore");
   console.log(`[restore] restoring database via "${pgRestore}" from ${dumpPath}`);
-  await execFileAsync(pgRestore, ["--clean", "--if-exists", `--dbname=${databaseUrl}`, dumpPath]);
+  const { url, env } = connectionFor(databaseUrl);
+  // All or nothing: a failed restore leaves the database as it was. Role grants are left out,
+  // because on a new server the roles do not exist yet; create-roles.sql makes both.
+  const how = ["--clean", "--if-exists", "--single-transaction", "--no-owner", "--no-privileges"];
+  await execFileAsync(pgRestore, [...how, `--dbname=${url}`, dumpPath], { env });
 
-  if (manifest.uploadsIncluded) {
-    console.log(`[restore] restoring original files -> ${UPLOADS_DIR}`);
-    await cp(path.join(backupDir, "uploads"), UPLOADS_DIR, { recursive: true });
+  if (manifest.filesIncluded) {
+    console.log(`[restore] restoring original files -> ${storageRoot()}`);
+    await cp(path.join(backupDir, "files"), storageRoot(), { recursive: true });
   }
 
-  console.log(`[restore] done.`);
+  console.log("[restore] done. Now run packages/db/scripts/create-roles.sql: the app has no access until you do.");
 }
 
-main().catch((err) => {
-  console.error(err);
+main().catch((err: unknown) => {
+  console.error(`[restore] FAILED: ${toolError(err)}`);
   process.exitCode = 1;
 });

@@ -1,4 +1,6 @@
-import { adminPrisma } from "@dep/db";
+import { adminPrisma } from "@dep/db/admin";
+import { assertSafeDatabaseConfig, withTenant } from "@dep/db";
+import { logError, logInfo } from "../lib/log";
 import { runExtractionPipeline } from "./pipeline.js";
 
 const POLL_INTERVAL_MS = 5000;
@@ -16,20 +18,22 @@ export async function processPendingDocuments(): Promise<number> {
   const pending = await adminPrisma.document.findMany({
     where: { status: "UPLOADED" },
     orderBy: { uploadedAt: "asc" },
-    select: { id: true, tenantId: true, originalFilename: true },
+    select: { id: true, tenantId: true },
   });
 
-  for (const doc of pending) {
-    console.log(`[worker] processing ${doc.originalFilename} (document=${doc.id} tenant=${doc.tenantId})`);
+  for (const { id, tenantId } of pending) {
     try {
-      const outcome = await runExtractionPipeline(doc.tenantId, doc.id);
-      if (outcome.ok) {
-        console.log(`[worker] done document=${doc.id} -> ${outcome.extractionStatus}`);
-      } else {
-        console.error(`[worker] failed document=${doc.id} [${outcome.kind}] ${outcome.reason}`);
-      }
+      const outcome = await runExtractionPipeline(tenantId, id);
+      logInfo("document.processed", { document: id, result: outcome.ok ? outcome.extractionStatus : outcome.kind });
     } catch (err) {
-      console.error(`[worker] unhandled error on document=${doc.id}:`, err);
+      logError("worker", err, { document: id });
+      // Never leave a document looking busy for ever.
+      await withTenant(tenantId, (tx) =>
+        tx.document.updateMany({
+          where: { id },
+          data: { status: "FAILED", failureReason: "Something went wrong while reading this file. Please try again later." },
+        }),
+      );
     }
   }
 
@@ -37,6 +41,7 @@ export async function processPendingDocuments(): Promise<number> {
 }
 
 async function runLoop(): Promise<void> {
+  await assertSafeDatabaseConfig();
   console.log(`[worker] polling every ${POLL_INTERVAL_MS}ms (Ctrl+C to stop)`);
   let stopped = false;
   process.on("SIGINT", () => {
@@ -55,7 +60,8 @@ function sleep(ms: number): Promise<void> {
 }
 
 if (process.argv.includes("--once")) {
-  processPendingDocuments()
+  assertSafeDatabaseConfig()
+    .then(processPendingDocuments)
     .then((count) => {
       console.log(`[worker] processed ${count} document(s)`);
       return adminPrisma.$disconnect();

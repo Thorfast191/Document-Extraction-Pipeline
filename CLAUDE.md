@@ -17,6 +17,7 @@ pnpm test             # vitest
 pnpm eval             # per-field accuracy against the labelled set
 pnpm db:migrate
 pnpm worker           # extraction job worker
+pnpm company:create   # new company + owner invitation (there is no public sign-up)
 ```
 
 Use `pnpm`. Never `npm` or `yarn`.
@@ -31,7 +32,8 @@ packages/validate    type, format, cross-field arithmetic, reference lookups
 packages/review      queue, corrections, audit trail
 packages/export      CSV, JSON, webhook, integration adapters
 packages/eval        per-field accuracy and straight-through-processing rate
-apps/web             upload, review UI, schema editor, admin
+packages/storage     customer files on disk, addressed by checked keys
+apps/web             login, inbox, review UI, team settings, worker
 ```
 
 Flow: upload -> parse -> classify document type -> load schema version -> extract fields
@@ -65,6 +67,15 @@ hiding a 60% total-amount field is a failed product.
   and the source location. This is the training signal and the accuracy record.
 - **No embeddings, no vector database, no chunking** unless a specific task provably
   requires it. Say why before adding one.
+
+## Security rules
+
+- The company and the user come **only** from the server-side session
+  (`apps/web/lib/session.ts`). Never read `tenantId` or `correctedBy` from a URL, body or header.
+- Every API route is wrapped in `authedRoute` and listed in `apps/web/app/api/attacks.test.ts`,
+  which fails for a route that is missing. Every page calls `requirePageSession()`.
+- `@dep/db/admin` bypasses tenant isolation. Operator scripts and tests only, never the web app.
+- Never log invoice contents, field values or file names. Use `apps/web/lib/log.ts`.
 
 ## Conventions
 

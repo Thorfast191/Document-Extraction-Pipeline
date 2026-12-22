@@ -10,6 +10,8 @@ import { runOcrOnImageSafe } from "./ocr.js";
 import type { ParsedBlock, ParsedDocument, ParsedPage } from "./types.js";
 
 const RENDER_SCALE = 2;
+/** A page can claim to be many metres wide. Rendering is scaled down to stay within this. */
+const MAX_RENDER_PIXELS = 25_000_000;
 const MIN_TEXT_LEN_FOR_TEXT_LAYER = 5;
 const HEADING_FONT_RATIO = 1.4;
 const HEADING_MAX_WORDS = 8;
@@ -35,9 +37,17 @@ class NodeCanvasFactory {
   }
 }
 
+export class TooManyPagesError extends Error {
+  constructor(pages: number, max: number) {
+    super(`Document has ${pages} pages; the limit is ${max}.`);
+    this.name = "TooManyPagesError";
+  }
+}
+
 export async function parsePdf(
   storageUri: string,
   outputDir: string,
+  maxPages = Number.POSITIVE_INFINITY,
 ): Promise<ParsedDocument> {
   await mkdir(outputDir, { recursive: true });
   const data = new Uint8Array(await readFile(storageUri));
@@ -46,17 +56,22 @@ export async function parsePdf(
     data,
     canvasFactory: new NodeCanvasFactory(),
     disableFontFace: true,
+    // Never build code from the contents of an uploaded file.
+    isEvalSupported: false,
     standardFontDataUrl: standardFontDataUrl(),
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
   } as any);
   const pdf = await loadingTask.promise;
+  if (pdf.numPages > maxPages) throw new TooManyPagesError(pdf.numPages, maxPages);
 
   const pages: ParsedPage[] = [];
   const blocks: ParsedBlock[] = [];
 
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
     const page = await pdf.getPage(pageNumber);
-    const viewport = page.getViewport({ scale: RENDER_SCALE });
+    const full = page.getViewport({ scale: 1 });
+    const scale = Math.min(RENDER_SCALE, Math.sqrt(MAX_RENDER_PIXELS / (full.width * full.height)));
+    const viewport = page.getViewport({ scale });
 
     const factory = new NodeCanvasFactory();
     const canvasAndContext = factory.create(viewport.width, viewport.height);

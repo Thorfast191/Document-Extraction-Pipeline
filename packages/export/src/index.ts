@@ -1,27 +1,13 @@
 import { createHash, createHmac } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { withTenant, type TenantScopedClient } from "@dep/db";
 
 export type ExportFormat = "CSV" | "JSON" | "WEBHOOK";
-
-export interface ExportResult {
-  format: ExportFormat;
-  payloadUri: string;
-  /** Backs the byte-identical re-export gate in Phase 6. */
-  checksum: string;
-}
 
 export interface WebhookDeliveryResult {
   delivered: boolean;
   attempt: number;
   statusCode: number | null;
 }
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, "../../../");
-const EXPORT_STORAGE_DIR = path.join(REPO_ROOT, "storage", "exports");
 
 const WEBHOOK_MAX_ATTEMPTS = 3;
 const WEBHOOK_RETRY_BASE_MS = 500;
@@ -46,6 +32,7 @@ interface ExtractionPayloadLineItem {
 interface ExtractionPayload {
   extractionId: string;
   documentId: string;
+  fileName: string;
   documentType: string;
   schemaVersionId: string;
   schemaVersion: number;
@@ -87,7 +74,7 @@ async function loadExtractionPayload(
       grounded: ef.grounded,
       neverWrong: ef.field.neverWrong,
     }))
-    .sort((a, b) => a.key.localeCompare(b.key));
+    .sort(byColumnOrder);
 
   const lineItems: ExtractionPayloadLineItem[] = extraction.lineItems
     .slice()
@@ -106,12 +93,13 @@ async function loadExtractionPayload(
           grounded: v.grounded,
           neverWrong: v.field.neverWrong,
         }))
-        .sort((a, b) => a.key.localeCompare(b.key)),
+        .sort(byColumnOrder),
     }));
 
   return {
     extractionId: extraction.id,
     documentId: extraction.documentId,
+    fileName: extraction.document.originalFilename,
     documentType: extraction.document.documentType.key,
     schemaVersionId: extraction.schemaVersionId,
     schemaVersion: extraction.schemaVersion.version,
@@ -125,97 +113,121 @@ function toJsonBuffer(payload: ExtractionPayload): Buffer {
   return Buffer.from(JSON.stringify(payload, null, 2), "utf8");
 }
 
-function csvEscape(value: string): string {
-  if (/[",\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
-  }
-  return value;
+/** The order a bookkeeper reads an invoice in. Keys not listed here follow, alphabetically. */
+const COLUMN_ORDER = [
+  "invoice_number",
+  "invoice_date",
+  "due_date",
+  "vendor_name",
+  "bill_to_name",
+  "subtotal",
+  "tax_amount",
+  "total_amount",
+  "description",
+  "quantity",
+  "unit_price",
+  "amount",
+];
+
+function byColumnOrder(a: { key: string }, b: { key: string }): number {
+  const rank = (key: string) => (COLUMN_ORDER.includes(key) ? COLUMN_ORDER.indexOf(key) : COLUMN_ORDER.length);
+  return rank(a.key) - rank(b.key) || a.key.localeCompare(b.key);
+}
+
+const PLAIN_NUMBER = /^[+-]?[\d.,]+$/;
+
+/**
+ * Text on an invoice is written by a stranger. A cell that starts like a
+ * formula would run when the file is opened in a spreadsheet, so it gets a
+ * leading apostrophe, which spreadsheets show as plain text. Ordinary negative
+ * amounts are left alone.
+ */
+export function csvCell(value: string): string {
+  const text = /^\s*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]|^[\t\r\n]/.test(value) && !PLAIN_NUMBER.test(value) ? `'${value}` : value;
+  return /[",;\t\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 /**
- * One row per line item, with header fields repeated on every row. Documents
- * with no line items produce a single row of header fields. Column order is
- * header field keys (sorted) followed by `line_item_<key>` columns (sorted),
- * matching the deterministic field ordering used for JSON.
+ * One row per line item, with the invoice's own fields repeated on every row.
+ * An invoice without line items gets a single row. Starts with a byte-order
+ * mark so that Excel reads accents and currency signs correctly.
  */
-function toCsvBuffer(payload: ExtractionPayload): Buffer {
-  const headerKeys = payload.fields.map((f) => f.key);
-  const lineItemKeys = Array.from(
-    new Set(payload.lineItems.flatMap((li) => li.values.map((v) => v.key))),
-  ).sort((a, b) => a.localeCompare(b));
+function toCsvBuffer(payloads: ExtractionPayload[]): Buffer {
+  const keysOf = (fields: ExtractionPayloadField[]) =>
+    [...new Map(fields.map((f) => [f.key, f])).values()].sort(byColumnOrder).map((f) => f.key);
+  const headerKeys = keysOf(payloads.flatMap((p) => p.fields));
+  const lineKeys = keysOf(payloads.flatMap((p) => p.lineItems.flatMap((li) => li.values)));
+  const cells = (fields: ExtractionPayloadField[], keys: string[]) => {
+    const byKey = new Map(fields.map((f) => [f.key, f.normalizedValue ?? f.value ?? ""]));
+    return keys.map((k) => byKey.get(k) ?? "");
+  };
 
-  const columns = [
-    ...headerKeys,
-    ...lineItemKeys.map((k) => `line_item_${k}`),
-  ];
-  if (payload.lineItems.length > 0) {
-    columns.push("line_item_row_index");
+  const rows = [["file_name", ...headerKeys, "line_number", ...lineKeys.map((k) => `line_item_${k}`)]];
+  for (const p of payloads) {
+    const header = [p.fileName, ...cells(p.fields, headerKeys)];
+    if (p.lineItems.length === 0) rows.push([...header, "", ...lineKeys.map(() => "")]);
+    for (const li of p.lineItems) rows.push([...header, String(li.rowIndex + 1), ...cells(li.values, lineKeys)]);
   }
-
-  const headerFieldValue = new Map(payload.fields.map((f) => [f.key, f.normalizedValue ?? f.value ?? ""]));
-
-  const rows: string[][] = [];
-  if (payload.lineItems.length === 0) {
-    rows.push(headerKeys.map((k) => headerFieldValue.get(k) ?? ""));
-  } else {
-    for (const li of payload.lineItems) {
-      const liValue = new Map(li.values.map((v) => [v.key, v.normalizedValue ?? v.value ?? ""]));
-      const row = [
-        ...headerKeys.map((k) => headerFieldValue.get(k) ?? ""),
-        ...lineItemKeys.map((k) => liValue.get(k) ?? ""),
-        String(li.rowIndex),
-      ];
-      rows.push(row);
-    }
-  }
-
-  const lines = [columns.join(","), ...rows.map((row) => row.map(csvEscape).join(","))];
-  return Buffer.from(lines.join("\n") + "\n", "utf8");
+  return Buffer.from(`\uFEFF${rows.map((row) => row.map(csvCell).join(",")).join("\r\n")}\r\n`, "utf8");
 }
 
 function checksumOf(buffer: Buffer): string {
   return createHash("sha256").update(buffer).digest("hex");
 }
 
+export type ExportOutcome =
+  | { ok: true; content: Buffer; checksum: string }
+  | { ok: false; kind: "NOT_FOUND" | "NOT_APPROVED" };
+
 /**
- * Renders an extraction into the given format, writes it under
- * storage/exports/, and records an Export row (audit trail — CLAUDE.md).
- * Rendering is deterministic (see loadExtractionPayload), so calling this
- * again for an unchanged extraction reproduces the same checksum.
+ * Renders approved documents as one file and records who exported each of them.
+ * Nothing is written to disk, so there is no extra copy to protect or delete.
+ * Unchanged documents always produce byte-identical output (the re-export gate).
  */
-export async function exportExtraction(
-  extractionId: string,
-  tenantId: string,
-  format: Exclude<ExportFormat, "WEBHOOK">,
-): Promise<ExportResult> {
-  return withTenant(tenantId, async (tx) => {
-    const payload = await loadExtractionPayload(tx, extractionId);
-    const buffer = format === "CSV" ? toCsvBuffer(payload) : toJsonBuffer(payload);
-    const checksum = checksumOf(buffer);
-
-    const extension = format === "CSV" ? "csv" : "json";
-    const dir = path.join(EXPORT_STORAGE_DIR, tenantId, extractionId);
-    await mkdir(dir, { recursive: true });
-    const payloadUri = path.join(dir, `export.${extension}`);
-    await writeFile(payloadUri, buffer);
-
-    await tx.export.create({
-      data: {
+export async function exportDocuments(input: {
+  tenantId: string;
+  documentIds: string[];
+  format: Exclude<ExportFormat, "WEBHOOK">;
+  exportedBy: string;
+}): Promise<ExportOutcome> {
+  const { tenantId, format, exportedBy } = input;
+  const documentIds = [...new Set(input.documentIds)];
+  return withTenant(tenantId, async (tx): Promise<ExportOutcome> => {
+    const payloads: ExtractionPayload[] = [];
+    for (const documentId of documentIds) {
+      const document = await tx.document.findUnique({
+        where: { id: documentId },
+        include: { extractions: { orderBy: { createdAt: "desc" }, take: 1 } },
+      });
+      const extraction = document?.extractions[0];
+      if (!document || !extraction) return { ok: false, kind: "NOT_FOUND" };
+      if (document.status !== "APPROVED") return { ok: false, kind: "NOT_APPROVED" };
+      payloads.push(await loadExtractionPayload(tx, extraction.id));
+    }
+    const content =
+      format === "CSV" ? toCsvBuffer(payloads) : Buffer.from(`${JSON.stringify({ invoices: payloads }, null, 2)}\n`, "utf8");
+    const checksum = checksumOf(content);
+    await tx.export.createMany({
+      data: payloads.map((p) => ({
         tenantId,
-        extractionId,
-        schemaVersionId: payload.schemaVersionId,
+        extractionId: p.extractionId,
+        schemaVersionId: p.schemaVersionId,
         format,
-        payloadUri,
+        payloadUri: "download",
         checksum,
-      },
+        exportedBy,
+      })),
     });
-
-    return { format, payloadUri, checksum };
+    // Kept even after the document is deleted, unlike the export rows above.
+    await tx.auditEvent.createMany({
+      data: payloads.map((p) => ({ tenantId, action: "document.exported", actor: exportedBy, documentId: p.documentId, detail: { format } })),
+    });
+    return { ok: true, content, checksum };
   });
 }
 
 /**
- * Delivers the same canonical JSON payload used by exportExtraction("JSON")
+ * Delivers the canonical JSON payload of one extraction
  * to a webhook URL, signed with HMAC-SHA256 (WEBHOOK_SIGNING_SECRET) so the
  * receiver can verify authenticity. Retries transient failures (network
  * errors, 5xx) with exponential backoff; 4xx responses are not retried since
@@ -250,7 +262,7 @@ export async function deliverWebhook(
           "content-type": "application/json",
           ...(signature ? { "x-dep-signature": signature } : {}),
         },
-        body: buffer,
+        body: new Uint8Array(buffer),
       });
       lastStatusCode = response.status;
       console.log(

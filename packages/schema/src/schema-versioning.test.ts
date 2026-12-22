@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { adminPrisma } from "@dep/db";
+import { adminPrisma } from "@dep/db/admin";
 import { createSchema, createSchemaVersion, getActiveSchemaVersion, resolveSchemaVersion } from "./index.js";
 
 /**

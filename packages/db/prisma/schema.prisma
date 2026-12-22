@@ -89,8 +89,10 @@ model Tenant {
   name      String
   createdAt DateTime @default(now()) @map("created_at")
 
-  schemas   Schema[]
-  documents Document[]
+  schemas     Schema[]
+  documents   Document[]
+  memberships Membership[]
+  invitations Invitation[]
 
   @@map("tenants")
 }
@@ -192,6 +194,13 @@ model Document {
   /// schema config must fail with a clear admin-facing message, not a bare
   /// status (docs/BUILD-SPEC.md Gate 7).
   failureReason    String?        @map("failure_reason")
+  /// Decided from the file's own bytes at upload, never from its name.
+  mimeType         String?        @map("mime_type")
+  sizeBytes        Int?           @map("size_bytes")
+  /// Email of the signed-in user, taken from the server-side session.
+  uploadedBy       String?        @map("uploaded_by")
+  approvedBy       String?        @map("approved_by")
+  approvedAt       DateTime?      @map("approved_at")
 
   tenant       Tenant       @relation(fields: [tenantId], references: [id])
   documentType DocumentType @relation(fields: [documentTypeId], references: [id])
@@ -441,6 +450,7 @@ model Export {
   exportedAt      DateTime     @default(now()) @map("exported_at")
   payloadUri      String       @map("payload_uri")
   checksum        String
+  exportedBy      String?      @map("exported_by")
 
   extraction    Extraction    @relation(fields: [extractionId], references: [id])
   schemaVersion SchemaVersion @relation(fields: [schemaVersionId], references: [id])
@@ -450,6 +460,23 @@ model Export {
   /// gate in Phase 6.
   @@index([extractionId])
   @@map("exports")
+}
+
+/// Who did what, and when. Append-only for the app (create-roles.sql gives
+/// dep_app no UPDATE). `documentId` is not a foreign key, so the record that a
+/// document was deleted outlives the document. Never holds invoice contents.
+model AuditEvent {
+  id         String   @id @default(cuid())
+  tenantId   String   @map("tenant_id")
+  action     String
+  actor      String
+  documentId String?  @map("document_id")
+  detail     Json?
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([tenantId, createdAt])
+  @@index([documentId])
+  @@map("audit_events")
 }
 
 model EvalLabel {
@@ -470,4 +497,126 @@ model EvalLabel {
   /// labels can predate the schema version they're eventually compared to.
   @@index([documentId])
   @@map("eval_labels")
+}
+
+// ---------------------------------------------------------------------------
+// Login and team tables. Not tenant data, so no row-level security: only the
+// `dep_auth` role can reach them (packages/db/scripts/create-roles.sql).
+// User, Session, Account and Verification follow Better Auth's core schema.
+// ---------------------------------------------------------------------------
+
+enum MemberRole {
+  OWNER
+  REVIEWER
+}
+
+model User {
+  id            String   @id
+  name          String
+  email         String   @unique
+  emailVerified Boolean  @default(false) @map("email_verified")
+  image         String?
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @default(now()) @updatedAt @map("updated_at")
+
+  sessions   Session[]
+  accounts   Account[]
+  membership Membership?
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id
+  token     String   @unique
+  userId    String   @map("user_id")
+  expiresAt DateTime @map("expires_at")
+  ipAddress String?  @map("ip_address")
+  userAgent String?  @map("user_agent")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @default(now()) @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model Account {
+  id                    String    @id
+  accountId             String    @map("account_id")
+  providerId            String    @map("provider_id")
+  userId                String    @map("user_id")
+  accessToken           String?   @map("access_token")
+  refreshToken          String?   @map("refresh_token")
+  idToken               String?   @map("id_token")
+  accessTokenExpiresAt  DateTime? @map("access_token_expires_at")
+  refreshTokenExpiresAt DateTime? @map("refresh_token_expires_at")
+  scope                 String?
+  /// Password hash, never the password.
+  password              String?
+  createdAt             DateTime  @default(now()) @map("created_at")
+  updatedAt             DateTime  @default(now()) @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime @map("expires_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
+
+  @@index([identifier])
+  @@map("verifications")
+}
+
+/// Which company a user belongs to. `userId` is unique: one business per
+/// account. This row is the only source of a request's tenant.
+model Membership {
+  id        String     @id @default(cuid())
+  userId    String     @unique @map("user_id")
+  tenantId  String     @map("tenant_id")
+  role      MemberRole
+  createdAt DateTime   @default(now()) @map("created_at")
+
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("memberships")
+}
+
+model Invitation {
+  id          String     @id @default(cuid())
+  tenantId    String     @map("tenant_id")
+  email       String
+  role        MemberRole
+  /// SHA-256 of the token. The token itself exists only in the invitation link.
+  tokenHash   String     @unique @map("token_hash")
+  expiresAt   DateTime   @map("expires_at")
+  acceptedAt  DateTime?  @map("accepted_at")
+  revokedAt   DateTime?  @map("revoked_at")
+  /// Null when the operator created it for a new company's first owner.
+  invitedById String?    @map("invited_by_id")
+  createdAt   DateTime   @default(now()) @map("created_at")
+
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("invitations")
+}
+
+/// Fixed-window counters shared by every web process.
+model RateLimit {
+  key         String   @id
+  windowStart DateTime @map("window_start")
+  count       Int
+
+  @@map("rate_limits")
 }

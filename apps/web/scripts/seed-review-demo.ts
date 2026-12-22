@@ -127,7 +127,9 @@ async function main() {
   console.log(`  tenantId: ${tenant.id}`);
   console.log(`  extractionId: ${extraction.id}`);
   console.log(`  reviewItemId: ${reviewItem.id}`);
-  console.log(`  Open http://localhost:3000/review/${extraction.id}?tenantId=${tenant.id}`);
+  console.log(
+    `  Open http://localhost:3000/review/${extraction.id}?tenantId=${tenant.id}&reviewItemId=${reviewItem.id}`,
+  );
 }
 
 async function cleanup() {

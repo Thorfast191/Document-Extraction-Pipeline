@@ -1,24 +1,72 @@
 # Runbook
 
-One page, per docs/BUILD-SPEC.md Gate 7. Commands are real and verified against this
-repo as of 2026-08-14; nothing below is aspirational except where marked **NOT YET WIRED**.
+Commands were re-run from a clean database on macOS (PostgreSQL 18, Node 24, pnpm 11) on
+2026-12-23. Results and known problems: `docs/BASELINE.md`.
 
-## Deploy
+## Set up a local environment
 
-There is no deploy target yet (no Dockerfile, no hosting config) — this repo has only ever
-run locally. To stand up a fresh environment:
+There is no deploy target yet; this repo has only ever run locally.
+
+You need Node 20+, pnpm, PostgreSQL 17+ and Ollama. On macOS:
+
+```bash
+brew install postgresql@18 ollama
+```
+
+**1. Database.** Skip this if you already have an empty database. This makes an instance
+used only by this project, on port 5440, reachable only from this computer:
+
+```bash
+export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"
+BASE=~/.local/share/invoice-inbox
+mkdir -p $BASE/run && chmod 700 $BASE $BASE/run
+initdb -D $BASE/postgres18 --auth-local=peer --auth-host=scram-sha-256 -E UTF8 --locale=C
+printf "port = 5440\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = '$BASE/run'\n" >> $BASE/postgres18/postgresql.conf
+pg_ctl -D $BASE/postgres18 -l $BASE/server.log -w start      # use `stop` to stop it
+createdb -h $BASE/run -p 5440 invoice_inbox_dev
+```
+
+With this instance the admin role is your macOS user and needs no password:
+`DATABASE_URL='postgresql://<mac-user>@localhost:5440/invoice_inbox_dev?host=/Users/<mac-user>/.local/share/invoice-inbox/run'`
+
+**2. Settings.** Copy `.env.example` to `.env` and fill it in. Nothing loads it by itself,
+so run this in every new terminal:
+
+```bash
+set -a; . ./.env; set +a
+```
+
+**3. App.** The order matters: the role script needs the tables to exist.
 
 ```bash
 pnpm install
-pnpm db:migrate                      # applies Prisma migrations, including the RLS migration
-psql -d <db> -c "ALTER ROLE dep_app WITH PASSWORD '<pick one>'"   # dep_app has no default password
-pnpm db:seed                         # optional: one demo tenant/schema/documents
-pnpm dev                             # apps/web on :3000 (or next free port)
+pnpm db:migrate                                                  # tables, RLS, Prisma client
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/scripts/create-app-role.sql
+psql "$DATABASE_URL" -c '\password dep_app'                      # asks for it; keeps it out of shell history
+pnpm db:seed                                                     # prints a tenant id and document type id
+pnpm dev                                                         # http://localhost:3000
 ```
 
-Required local services: PostgreSQL 17+ (reachable via `DATABASE_URL`/`APP_DATABASE_URL`),
-Ollama with the `llava` model pulled (`OLLAMA_HOST`, defaults to `http://localhost:11434`).
-Neither is started by any script here — they're assumed already running.
+- Run `create-app-role.sql` again after any migration that adds a table. It grants access
+  only to tables with row-level security.
+- `pnpm typecheck` fails until `pnpm db:migrate` has generated the Prisma client.
+- `psql` rejects a URL containing Prisma's `?schema=public`; leave that part out.
+
+**4. Model and worker**, each in its own terminal:
+
+```bash
+ollama serve                    # first time only, in another terminal: ollama pull llava (4.7 GB)
+pnpm worker
+```
+
+**5. Send one invoice through:**
+
+```bash
+curl --form-string tenantId=<tenant> --form-string documentTypeId=<document type> \
+     -F file=@fixtures/invoices/AzureInterior.pdf http://localhost:3000/api/documents
+```
+
+Then open `http://localhost:3000/review?tenantId=<tenant>`.
 
 ## Roll back
 
@@ -44,7 +92,11 @@ Omit `--once` for a long-running poll loop (5s interval, `Ctrl+C` to stop). Ther
 real job queue (no Redis/BullMQ — unjustified at this scale) — this is single-process
 polling via the admin connection; `withTenant` still scopes every actual read/write
 through RLS. Failures (corrupt/encrypted/empty files, missing schema config) set
-`Document.status = FAILED` with a human-readable `failureReason`, never a crash.
+`Document.status = FAILED` with a human-readable `failureReason`.
+
+**Known problem: stuck documents.** If the model call fails, for example because Ollama is
+not running, the document stays in `EXTRACTING` with no reason and is never retried. The
+worker still exits 0. Until this is fixed, reset it by hand as described below.
 
 **Reprocessing replaces, not duplicates**: when `runExtractionPipeline` runs against a
 document that already has an `Extraction`, the new one is linked to the most recent prior
@@ -74,7 +126,7 @@ original files in object storage" (Gate 7), except there's no object storage ser
 so this is those same files on local disk. `manifest.json` records what was included.
 
 ```bash
-DATABASE_URL=... pnpm db:restore -- <backup-dir>
+DATABASE_URL=... pnpm db:restore <backup-dir>     # no `--` before the folder
 ```
 
 Defaults to a **dry run** that only prints what it would do. Add `--yes` to actually
@@ -83,6 +135,12 @@ object in the target database, and overwrites `storage/uploads/` with the backup
 Verified end to end against a scratch database (`pg_dump` the real dev DB, restore into a
 throwaway database, diff row counts — matched exactly), never against a database anyone
 still needs without confirming the target first.
+
+`pg_dump` must not be older than the server. If it is, the backup stops with "server version
+mismatch"; set `PG_BIN_DIR` to the matching version (see `.env.example`). When a backup
+fails, the error prints the full `DATABASE_URL`, password included, so do not share it.
+
+The backup does not include `storage/parsed/` (page images) or `storage/exports/`.
 
 Needs `pg_dump`/`pg_restore` reachable — set `PG_BIN_DIR` if they're not on PATH (common on
 Windows even when installed; the scripts also check the standard
@@ -93,7 +151,7 @@ There is no automated/scheduled backup — this is a manual, on-demand script to
 ## Rotate keys
 
 - **Database credentials** (`dep_app`, the RLS-restricted app role; the admin/superuser
-  role used for `DATABASE_URL`): `ALTER ROLE <role> WITH PASSWORD '<new>'`, then update
+  role used for `DATABASE_URL`): `psql "$DATABASE_URL" -c '\password <role>'`, then update
   the running process's `APP_DATABASE_URL` / `DATABASE_URL` env vars and restart. Nothing
   in this repo persists these to a file (CLAUDE.md: never write `.env*`/`secrets/`) — they
   live only in the deploying shell/process environment, so "rotate" is entirely an

@@ -7,8 +7,6 @@ allowBuilds:
   esbuild: true
   prisma: true
   tesseract.js: true
-minimumReleaseAgeExclude:
-  - nodemailer@11.1.0
 # Fixed versions of indirect packages with known vulnerabilities.
 overrides:
   '@xmldom/xmldom@<0.8.15': ^0.8.15

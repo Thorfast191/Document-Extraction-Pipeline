@@ -204,5 +204,21 @@ for this yet — it's a function call today.
 ## Cost per document
 
 Every model call is saved as an `LlmCall` row (`purpose`, `model`, tokens, `duration_ms`,
-`cost_usd`) by `apps/web/scripts/pipeline.ts`. `costUsd` is always `0` today, because the
-model runs locally.
+`cost_usd`). Prices are in `packages/extract/src/prices.ts`, with the date they were checked.
+A local model costs 0.
+
+Monthly totals per company are in `ai_spending`, and are kept when documents are deleted:
+
+```bash
+psql "$DATABASE_URL" -c "select t.name, s.month, s.documents, s.cost_usd from ai_spending s left join tenants t on t.id = s.tenant_id order by 2 desc, 4 desc"
+```
+
+**Raise the limit for one company** (US dollars per month). Its paused invoices are read within
+seconds:
+
+```bash
+psql "$DATABASE_URL" -c "update tenants set ai_monthly_limit_usd = 20 where id = '<company id>'"
+```
+
+The limits for everyone are `AI_LIMIT_PER_BUSINESS_USD` and `AI_LIMIT_TOTAL_USD`. Restart the
+worker after changing them.

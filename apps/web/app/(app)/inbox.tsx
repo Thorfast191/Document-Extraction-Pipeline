@@ -102,6 +102,7 @@ export function Inbox({ initial }: { initial: DocumentList }) {
                   <Link href={`/documents/${row.id}`}>{row.vendor ?? row.fileName}</Link>
                   {row.vendor && <span className="sub">{row.fileName}</span>}
                   {statusGroup(row.status) === "failed" && <span className="sub bad">{row.failureReason}</span>}
+                  {row.status === "PAUSED" && <span className="sub">{row.failureReason}</span>}
                 </td>
                 <td data-label="Number">{row.invoiceNumber ?? "–"}</td>
                 <td data-label="Total" className="amount">

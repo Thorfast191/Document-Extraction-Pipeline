@@ -95,6 +95,16 @@ Fixed: 1 to 5, 8, 9 and 11 to 14 above. No known advisory is left in production
 dependencies (`pnpm audit --prod`). Item 10 is half fixed: a document that fails is now
 marked "Could not read" instead of being stuck, but it is not retried yet.
 
+## Status after Phase 3 (2026-12-23)
+
+Fixed: 7. Every page is read now. Problem 6 remains, so invoices are no longer approved
+automatically unless `AUTO_APPROVE=on`. A test shows why: an invoice whose text tells the model
+to report 0.00 for every amount passes all of today's checks if the model obeys
+(`apps/web/scripts/hosted-ai.test.ts`). To fix in Phase 4: "0" also counts as found on the page
+when the page only contains it inside another number, such as "2023".
+
+`pnpm lint` does nothing: no package defines a lint script.
+
 ## Fixed in Phase 1
 
 - Nothing created the `dep_app` role, so the runbook failed on a new database. Added

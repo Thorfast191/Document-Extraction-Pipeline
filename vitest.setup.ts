@@ -1,3 +1,7 @@
+// No test may reach a real AI service, even with a real key set. Tests that need one start a fake.
+process.env.ANTHROPIC_BASE_URL = "http://127.0.0.1:9";
+process.env.ANTHROPIC_API_KEY = "test-key";
+
 // Tests create and delete companies. They must never run against real data.
 const name = URL.canParse(process.env.DATABASE_URL ?? "") ? new URL(process.env.DATABASE_URL ?? "").pathname.slice(1) : "";
 if (process.env.DATABASE_URL && !name.includes("test")) {

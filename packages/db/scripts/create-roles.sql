@@ -44,6 +44,9 @@ $$;
 -- The audit trail can be added to, and removed with the whole account, but not rewritten.
 REVOKE UPDATE ON audit_events FROM dep_app;
 
+-- Spending only ever goes up, whatever is deleted.
+REVOKE DELETE ON ai_spending FROM dep_app;
+
 -- dep_auth: login tables and team membership. No access to any invoice data.
 GRANT SELECT, INSERT, UPDATE, DELETE
   ON users, sessions, accounts, verifications, memberships, invitations, rate_limits

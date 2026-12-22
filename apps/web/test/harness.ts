@@ -189,7 +189,7 @@ export async function snapshot(tenantId: string): Promise<string> {
   const parts: string[] = [];
   for (const { table_name } of tables) {
     const rows = await adminPrisma.$queryRawUnsafe<unknown[]>(
-      `SELECT row_to_json(t)::text AS row FROM "${table_name}" t WHERE tenant_id = $1 ORDER BY id`,
+      `SELECT row_to_json(t)::text AS row FROM "${table_name}" t WHERE tenant_id = $1 ORDER BY 1`,
       tenantId,
     );
     parts.push(`${table_name}:${JSON.stringify(rows)}`);
@@ -217,6 +217,7 @@ export async function removeCompany(tenantId: string): Promise<void> {
     documents.map((d) => d.id),
   );
   await adminPrisma.auditEvent.deleteMany({ where: { tenantId } });
+  await adminPrisma.aiSpending.deleteMany({ where: { tenantId } });
   await adminPrisma.user.deleteMany({ where: { membership: { tenantId } } });
   await adminPrisma.field.deleteMany({ where: { tenantId } });
   await adminPrisma.schemaVersion.deleteMany({ where: { tenantId } });

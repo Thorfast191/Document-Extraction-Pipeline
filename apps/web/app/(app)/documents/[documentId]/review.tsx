@@ -124,7 +124,7 @@ export function Review({ initial, neighbours }: { initial: DocumentDetail; neigh
         <section className="panel" aria-label="Details read from this invoice">
           {group === "reading" && (
             <p role="status" className="notice">
-              This invoice is being read. This page updates by itself.
+              {doc.status === "PAUSED" ? doc.failureReason : "This invoice is being read. This page updates by itself."}
             </p>
           )}
           {group === "failed" && <p className="notice notice-bad">{doc.failureReason ?? "This file could not be read."}</p>}

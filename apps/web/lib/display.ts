@@ -4,7 +4,7 @@ export type StatusGroup = "reading" | "review" | "approved" | "failed";
 
 const GROUPS: Record<StatusGroup, { label: string; statuses: string[] }> = {
   review: { label: "Needs review", statuses: ["NEEDS_REVIEW"] },
-  reading: { label: "Reading", statuses: ["UPLOADED", "PARSING", "PARSED", "EXTRACTING", "EXTRACTED", "VALIDATING"] },
+  reading: { label: "Reading", statuses: ["PAUSED", "UPLOADED", "PARSING", "PARSED", "EXTRACTING", "EXTRACTED", "VALIDATING"] },
   approved: { label: "Approved", statuses: ["APPROVED", "EXPORTED"] },
   failed: { label: "Could not read", statuses: ["FAILED"] },
 };
@@ -17,6 +17,10 @@ export function statusesIn(group: StatusGroup): string[] {
 
 export function statusGroup(status: string): StatusGroup {
   return STATUS_GROUPS.find((g) => GROUPS[g].statuses.includes(status)) ?? "reading";
+}
+
+export function statusLabel(status: string): string {
+  return status === "PAUSED" ? "Paused" : groupLabel(statusGroup(status));
 }
 
 export function groupLabel(group: StatusGroup): string {

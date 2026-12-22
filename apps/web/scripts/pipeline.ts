@@ -1,9 +1,11 @@
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { withTenant } from "@dep/db";
 import { parseDocumentIsolated, type ParsedDocument, type ParseFailureKind } from "@dep/parse";
 import {
   extractFieldGroup,
   extractLineItems,
+  LlmCallError,
   scoreConfidence,
   type ExtractedFieldValue,
   type ExtractedLineItem,
@@ -13,6 +15,8 @@ import { getActiveSchemaVersion, type ResolvedField } from "@dep/schema";
 import { validateExtraction, type ValidatableDocumentType, type ValidationResult } from "@dep/validate";
 import { enqueueForReview } from "@dep/review";
 import { documentKey, storageKey, storagePath } from "@dep/storage";
+import { countAiDocument, recordAiCost } from "../lib/ai-budget";
+import { maySendToModel } from "./hosted-ai";
 
 const MAX_PAGES = 20;
 const PARSE_TIMEOUT_MS = 120_000;
@@ -26,7 +30,7 @@ const MIME_BY_EXT: Record<string, string> = {
 };
 
 /** What the user is told. The technical reason stays out of the page and out of the logs. */
-const FAILURE_TEXT: Record<ParseFailureKind | "NO_SCHEMA", string> = {
+const FAILURE_TEXT: Record<ParseFailureKind | "NO_SCHEMA" | "NOT_APPROVED", string> = {
   EMPTY_FILE: "This file is empty. Upload it again.",
   ENCRYPTED: "This PDF is protected with a password. Save a copy without the password and upload that.",
   CORRUPT: "This file is damaged and cannot be opened. Export it again and upload the new copy.",
@@ -35,6 +39,7 @@ const FAILURE_TEXT: Record<ParseFailureKind | "NO_SCHEMA", string> = {
   TIMEOUT: "This file took too long to read. Try a simpler or smaller copy.",
   UNKNOWN: "This file could not be read. Try exporting it again as a PDF.",
   NO_SCHEMA: "Your account is not set up to read this type of document.",
+  NOT_APPROVED: "Automatic reading is not switched on for your files yet.",
 };
 
 /**
@@ -47,6 +52,11 @@ const FAILURE_TEXT: Record<ParseFailureKind | "NO_SCHEMA", string> = {
 const NEVER_WRONG_AUTO_APPROVE_MIN = 0.95;
 const DOCUMENT_AVERAGE_AUTO_APPROVE_MIN = 0.9;
 
+interface ModelCall {
+  purpose: string;
+  call: LlmCallResult;
+}
+
 export type PipelineOutcome =
   | { ok: true; extractionId: string; extractionStatus: "AUTO_APPROVED" | "NEEDS_REVIEW" }
   | { ok: false; kind: keyof typeof FAILURE_TEXT };
@@ -55,6 +65,10 @@ export type PipelineOutcome =
  * The missing "worker" logic (CLAUDE.md: `pnpm worker`): parse -> resolve
  * schema -> extract per field group (never one call for the whole document)
  * -> validate -> derive confidence -> auto-approve or route to review.
+ * Auto-approval is off unless AUTO_APPROVE=on. Today's confidence score cannot
+ * tell a wrong total from a right one (docs/BASELINE.md, problem 6), so turning
+ * it on waits for the measurements in Phase 4.
+ *
  * Never throws on a bad input file — failures are persisted to
  * `Document.failureReason` so admins see a clear reason (docs/BUILD-SPEC.md
  * Gate 7), not just a bare FAILED status.
@@ -94,6 +108,7 @@ export async function runExtractionPipeline(tenantId: string, documentId: string
   );
   if (!parseOutcome.ok) return failDocument(tenantId, documentId, parseOutcome.kind);
   const parsed = parseOutcome.document;
+  if (!maySendToModel(await readFile(storageUri))) return failDocument(tenantId, documentId, "NOT_APPROVED");
 
   const pageRows = await withTenant(tenantId, (tx) =>
     Promise.all(
@@ -119,9 +134,21 @@ export async function runExtractionPipeline(tenantId: string, documentId: string
   const headerFields = schemaVersion.fields.filter((f) => !f.isLineItem);
   const lineItemFields = schemaVersion.fields.filter((f) => f.isLineItem);
 
-  const llmCalls: Array<{ purpose: string; call: LlmCallResult }> = [];
-  const extractedByKey = await extractHeaderFields(parsed, headerFields, document.documentType.label, llmCalls);
-  const extractedLineItems = await extractAllLineItems(parsed, lineItemFields, document.documentType.label, llmCalls);
+  const llmCalls: ModelCall[] = [];
+  const onCall = async (made: ModelCall) => {
+    llmCalls.push(made);
+    await recordAiCost(tenantId, made.call.costUsd);
+  };
+  let extractedByKey: Map<string, ExtractedFieldValue>;
+  let extractedLineItems: ExtractedLineItem[];
+  try {
+    extractedByKey = await extractHeaderFields(parsed, headerFields, document.documentType.label, onCall);
+    extractedLineItems = await extractAllLineItems(parsed, lineItemFields, document.documentType.label, onCall);
+  } catch (err) {
+    if (err instanceof LlmCallError) await recordAiCost(tenantId, err.costUsd);
+    throw err;
+  }
+  await countAiDocument(tenantId);
 
   await withTenant(tenantId, (tx) => tx.document.update({ where: { id: documentId }, data: { status: "VALIDATING" } }));
 
@@ -149,7 +176,7 @@ export async function runExtractionPipeline(tenantId: string, documentId: string
     headerFields.length === 0 ? 1 : [...fieldConfidence.values()].reduce((a, b) => a + b, 0) / headerFields.length;
 
   const documentAutoApproves =
-    !anyGlobalValidationFailed && neverWrongFieldsAllClearStrictBar && averageConfidence >= DOCUMENT_AVERAGE_AUTO_APPROVE_MIN;
+    process.env.AUTO_APPROVE === "on" && !anyGlobalValidationFailed && neverWrongFieldsAllClearStrictBar && averageConfidence >= DOCUMENT_AVERAGE_AUTO_APPROVE_MIN;
 
   const extractionId = await withTenant(tenantId, async (tx) => {
     // CLAUDE.md: "reprocessing must replace, not duplicate." Link the new
@@ -291,7 +318,7 @@ async function extractHeaderFields(
   parsed: ParsedDocument,
   headerFields: ResolvedField[],
   documentTypeLabel: string,
-  llmCalls: Array<{ purpose: string; call: LlmCallResult }>,
+  onCall: (made: ModelCall) => Promise<void>,
 ): Promise<Map<string, ExtractedFieldValue>> {
   const groupKeys = [...new Set(headerFields.map((f) => f.groupKey))];
   const byKey = new Map<string, ExtractedFieldValue>();
@@ -301,7 +328,7 @@ async function extractHeaderFields(
       parsed,
       fields: groupFields,
       documentTypeLabel,
-      onLlmCall: (call) => llmCalls.push({ purpose: `field_group:${groupKey}`, call }),
+      onLlmCall: (call) => onCall({ purpose: `field_group:${groupKey}`, call }),
     });
     for (const v of values) byKey.set(v.fieldKey, v);
   }
@@ -319,7 +346,7 @@ async function extractAllLineItems(
   parsed: ParsedDocument,
   lineItemFields: ResolvedField[],
   documentTypeLabel: string,
-  llmCalls: Array<{ purpose: string; call: LlmCallResult }>,
+  onCall: (made: ModelCall) => Promise<void>,
 ): Promise<ExtractedLineItem[]> {
   const groupKeys = [...new Set(lineItemFields.map((f) => f.groupKey))];
   const rows: ExtractedLineItem[] = [];
@@ -329,7 +356,7 @@ async function extractAllLineItems(
       parsed,
       fields: groupFields,
       documentTypeLabel,
-      onLlmCall: (call) => llmCalls.push({ purpose: `line_items:${groupKey}`, call }),
+      onLlmCall: (call) => onCall({ purpose: `line_items:${groupKey}`, call }),
     });
     rows.push(...groupRows);
   }

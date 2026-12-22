@@ -37,6 +37,8 @@ enum DocumentStatus {
   APPROVED
   EXPORTED
   FAILED
+  /// Waiting because a monthly AI spending limit is reached. The reason is in failure_reason.
+  PAUSED
 }
 
 enum ExtractionStatus {
@@ -88,6 +90,8 @@ model Tenant {
   id        String   @id @default(cuid())
   name      String
   createdAt DateTime @default(now()) @map("created_at")
+  /// Overrides AI_LIMIT_PER_BUSINESS_USD for this company.
+  aiMonthlyLimitUsd Decimal? @map("ai_monthly_limit_usd") @db.Decimal(10, 2)
 
   schemas     Schema[]
   documents   Document[]
@@ -95,6 +99,19 @@ model Tenant {
   invitations Invitation[]
 
   @@map("tenants")
+}
+
+/// AI cost per company and calendar month. No relation to Tenant on purpose:
+/// it outlives deleted documents and companies, so the limits stay honest.
+model AiSpending {
+  tenantId  String  @map("tenant_id")
+  month     String
+  costUsd   Decimal @default(0) @map("cost_usd") @db.Decimal(14, 6)
+  documents Int     @default(0)
+
+  @@id([tenantId, month])
+  @@index([month])
+  @@map("ai_spending")
 }
 
 /// Global reference data — not tenant-scoped. The set of supported document
@@ -299,7 +316,7 @@ model LlmCall {
   durationMs        Int      @map("duration_ms")
   promptTokens      Int?     @map("prompt_tokens")
   completionTokens  Int?     @map("completion_tokens")
-  /// Always 0 today (local Ollama) — see packages/extract/src/client.ts.
+  /// From packages/extract/src/prices.ts. 0 for a local model.
   costUsd           Float    @map("cost_usd")
   createdAt         DateTime @default(now()) @map("created_at")
 

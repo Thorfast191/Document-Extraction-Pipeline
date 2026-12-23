@@ -1,5 +1,7 @@
 import { withTenant, type TenantScopedClient } from "@dep/db";
 
+export { INVOICE_FIELDS } from "./invoice-fields.js";
+
 export type FieldType = "STRING" | "NUMBER" | "DATE" | "CURRENCY" | "ENUM" | "BOOLEAN";
 
 export interface FieldDefinitionInput {

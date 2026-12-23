@@ -51,6 +51,8 @@ export interface ParseInput {
   mimeType: string;
   /** Directory to write rasterized page images into. */
   outputDir: string;
+  /** Longer documents are refused before any page is read. */
+  maxPages?: number;
 }
 
 /**
@@ -59,7 +61,7 @@ export interface ParseInput {
  * worker. `UNKNOWN` covers parser-library errors that don't match a
  * recognized signature — still a clean failure, just not classified.
  */
-export type ParseFailureKind = "EMPTY_FILE" | "ENCRYPTED" | "CORRUPT" | "UNSUPPORTED_TYPE" | "UNKNOWN";
+export type ParseFailureKind = "EMPTY_FILE" | "ENCRYPTED" | "CORRUPT" | "UNSUPPORTED_TYPE" | "TOO_MANY_PAGES" | "TIMEOUT" | "UNKNOWN";
 
 export type ParseOutcome =
   | { ok: true; document: ParsedDocument }

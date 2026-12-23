@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { adminPrisma } from "@dep/db";
-import { enqueueForReview, listReviewQueue, recordCorrection } from "./index.js";
+import { adminPrisma } from "@dep/db/admin";
+import { approveDocument, enqueueForReview, listReviewQueue, recordCorrection, reopenDocument } from "./index.js";
 
 /**
  * Exercises the real Phase 5 flow end to end against the database: an
@@ -13,6 +13,7 @@ describe("review queue and corrections", () => {
   let tenantId: string;
   let documentTypeId: string;
   let schemaVersionId: string;
+  let documentId: string;
   let extractionId: string;
   let totalExtractionFieldId: string;
 
@@ -58,9 +59,10 @@ describe("review queue and corrections", () => {
         documentTypeId,
         originalFilename: "review-flow-test.pdf",
         storageUri: "test/review-flow-test.pdf",
-        status: "UPLOADED",
+        status: "NEEDS_REVIEW",
       },
     });
+    documentId = document.id;
 
     const extraction = await adminPrisma.extraction.create({
       data: { tenantId, documentId: document.id, schemaVersionId, status: "NEEDS_REVIEW" },
@@ -81,6 +83,7 @@ describe("review queue and corrections", () => {
   });
 
   afterAll(async () => {
+    await adminPrisma.auditEvent.deleteMany({ where: { tenantId } });
     await adminPrisma.correction.deleteMany({ where: { tenantId } });
     await adminPrisma.validation.deleteMany({ where: { tenantId } });
     await adminPrisma.reviewItem.deleteMany({ where: { tenantId } });
@@ -102,16 +105,17 @@ describe("review queue and corrections", () => {
     const queue = await listReviewQueue(tenantId);
     expect(queue.map((i) => i.reviewItemId)).toContain(queueItem.reviewItemId);
 
-    const results = await recordCorrection({
-      reviewItemId: queueItem.reviewItemId,
+    const outcome = await recordCorrection({
       tenantId,
-      extractionFieldId: totalExtractionFieldId,
-      originalValue: "999.00",
-      correctedValue: "110.00",
+      documentId,
+      valueId: totalExtractionFieldId,
+      correctedValue: " 110.00 ",
       correctedBy: "test-reviewer",
     });
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
 
-    const arithmeticResult = results.find((r) => r.ruleKey === "subtotal_plus_tax_equals_total");
+    const arithmeticResult = outcome.validations.find((r) => r.ruleKey === "subtotal_plus_tax_equals_total");
     expect(arithmeticResult?.status).toBe("PASS");
 
     const updatedField = await adminPrisma.extractionField.findUniqueOrThrow({
@@ -129,5 +133,47 @@ describe("review queue and corrections", () => {
     expect(persistedValidations.some((v) => v.ruleKey === "subtotal_plus_tax_equals_total" && v.status === "PASS")).toBe(
       true,
     );
+  });
+
+  it("does not record a correction when nothing changed", async () => {
+    const before = await adminPrisma.correction.count({ where: { tenantId } });
+    await recordCorrection({ tenantId, documentId, valueId: totalExtractionFieldId, correctedValue: "110.00", correctedBy: "x" });
+    expect(await adminPrisma.correction.count({ where: { tenantId } })).toBe(before);
+  });
+
+  it("asks for confirmation before approving with failing checks, then records what was confirmed", async () => {
+    const correct = (correctedValue: string | null) =>
+      recordCorrection({ tenantId, documentId, valueId: totalExtractionFieldId, correctedValue, correctedBy: "r" });
+    await correct("");
+    const refused = await approveDocument({ tenantId, documentId, approvedBy: "boss", acknowledgeIssues: false });
+    expect(refused).toMatchObject({ ok: false, kind: "HAS_ISSUES", issues: [{ ruleKey: "never_wrong_present:total_amount" }] });
+
+    expect(await approveDocument({ tenantId, documentId, approvedBy: "boss", acknowledgeIssues: true })).toEqual({ ok: true });
+    const document = await adminPrisma.document.findUniqueOrThrow({ where: { id: documentId } });
+    expect(document).toMatchObject({ status: "APPROVED", approvedBy: "boss" });
+    expect(await listReviewQueue(tenantId)).toEqual([]);
+    const event = await adminPrisma.auditEvent.findFirstOrThrow({ where: { tenantId, action: "document.approved" } });
+    expect(event).toMatchObject({ actor: "boss", detail: { acknowledgedIssues: ["never_wrong_present:total_amount"] } });
+
+    // Approved values are locked until someone reopens the document on the record.
+    expect(await correct("5")).toEqual({ ok: false, kind: "NOT_IN_REVIEW" });
+    expect(await reopenDocument({ tenantId, documentId, reopenedBy: "boss" })).toEqual({ ok: true });
+    expect((await correct("110.00")).ok).toBe(true);
+    expect(await listReviewQueue(tenantId)).toHaveLength(1);
+  });
+
+  it("refuses a value that belongs to another document", async () => {
+    const other = await adminPrisma.document.create({
+      data: { tenantId, documentTypeId, originalFilename: "other.pdf", storageUri: "test/other.pdf", status: "NEEDS_REVIEW" },
+    });
+    await adminPrisma.extraction.create({ data: { tenantId, documentId: other.id, schemaVersionId, status: "NEEDS_REVIEW" } });
+    const outcome = await recordCorrection({
+      tenantId,
+      documentId: other.id,
+      valueId: totalExtractionFieldId,
+      correctedValue: "1",
+      correctedBy: "r",
+    });
+    expect(outcome).toEqual({ ok: false, kind: "NOT_FOUND" });
   });
 });

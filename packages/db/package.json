@@ -7,6 +7,14 @@
     ".": {
       "types": "./src/index.ts",
       "default": "./src/index.ts"
+    },
+    "./worker": {
+      "types": "./src/worker.ts",
+      "default": "./src/worker.ts"
+    },
+    "./admin": {
+      "types": "./src/admin.ts",
+      "default": "./src/admin.ts"
     }
   },
   "scripts": {
@@ -16,13 +24,14 @@
     "restore": "tsx scripts/restore.ts"
   },
   "dependencies": {
-    "@prisma/client": "^5.20.0"
+    "@prisma/client": "^5.20.0",
+    "prisma": "^5.20.0"
   },
   "devDependencies": {
+    "@dep/storage": "workspace:*",
     "@types/node": "^20.16.10",
-    "prisma": "^5.20.0",
     "tsx": "^4.19.1",
     "typescript": "^5.6.3",
-    "vitest": "^2.1.4"
+    "vitest": "^5.1.2"
   }
 }

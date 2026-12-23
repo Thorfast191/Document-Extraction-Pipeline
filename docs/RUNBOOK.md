@@ -1,65 +1,148 @@
 # Runbook
 
-One page, per docs/BUILD-SPEC.md Gate 7. Commands are real and verified against this
-repo as of 2026-08-14; nothing below is aspirational except where marked **NOT YET WIRED**.
+Commands were re-run from a clean database on macOS (PostgreSQL 18, Node 24, pnpm 11) on
+2026-12-23. Results and known problems: `docs/BASELINE.md`.
 
-## Deploy
+## Set up a local environment
 
-There is no deploy target yet (no Dockerfile, no hosting config) — this repo has only ever
-run locally. To stand up a fresh environment:
+This is for your own computer. For a server: `docs/SERVER.md`. When something goes wrong there:
+`docs/INCIDENT.md`.
+
+You need Node 22+, pnpm, PostgreSQL 17+ and Ollama. On macOS:
+
+```bash
+brew install postgresql@18 ollama
+```
+
+**1. Database.** Skip this if you already have an empty database. This makes an instance
+used only by this project, on port 5440, reachable only from this computer:
+
+```bash
+export PATH="/opt/homebrew/opt/postgresql@18/bin:$PATH"
+BASE=~/.local/share/invoice-inbox
+mkdir -p $BASE/run && chmod 700 $BASE $BASE/run
+initdb -D $BASE/postgres18 --auth-local=peer --auth-host=scram-sha-256 -E UTF8 --locale=C
+printf "port = 5440\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = '$BASE/run'\n" >> $BASE/postgres18/postgresql.conf
+pg_ctl -D $BASE/postgres18 -l $BASE/server.log -w start      # use `stop` to stop it
+createdb -h $BASE/run -p 5440 invoice_inbox_dev
+createdb -h $BASE/run -p 5440 invoice_inbox_test             # for `pnpm test` only
+```
+
+With this instance the admin role is your macOS user and needs no password:
+`DATABASE_URL='postgresql://<mac-user>@localhost:5440/invoice_inbox_dev?host=/Users/<mac-user>/.local/share/invoice-inbox/run'`
+
+**2. Settings.** Copy `.env.example` to `.env` and fill it in. Nothing loads it by itself,
+so run this in every new terminal:
+
+```bash
+set -a; . ./.env; set +a
+```
+
+**3. App.** The order matters: the role script needs the tables to exist.
 
 ```bash
 pnpm install
-pnpm db:migrate                      # applies Prisma migrations, including the RLS migration
-psql -d <db> -c "ALTER ROLE dep_app WITH PASSWORD '<pick one>'"   # dep_app has no default password
-pnpm db:seed                         # optional: one demo tenant/schema/documents
-pnpm dev                             # apps/web on :3000 (or next free port)
+pnpm db:migrate                                                  # tables, RLS, Prisma client
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/scripts/create-roles.sql
+psql "$DATABASE_URL" -c '\password dep_app'                      # asks for it; keeps it out of shell history
+psql "$DATABASE_URL" -c '\password dep_auth'
+psql "$DATABASE_URL" -c '\password dep_worker'
+pnpm company:create "My Company" me@example.com                  # prints an invitation link for the owner
+pnpm dev                                                         # http://localhost:3000
 ```
 
-Required local services: PostgreSQL 17+ (reachable via `DATABASE_URL`/`APP_DATABASE_URL`),
-Ollama with the `llava` model pulled (`OLLAMA_HOST`, defaults to `http://localhost:11434`).
-Neither is started by any script here — they're assumed already running.
+- The website needs `APP_DATABASE_URL` and `AUTH_DATABASE_URL`; the worker needs
+  `APP_DATABASE_URL` and `WORKER_DATABASE_URL`. Neither needs the admin login. They refuse to
+  start if one is missing, is the admin login, or can get around row-level security.
+- Run `create-roles.sql` again after any migration that adds a table. It grants access only
+  to tables with row-level security.
+- `pnpm typecheck` fails until `pnpm db:migrate` has generated the Prisma client.
+- `psql` rejects a URL containing Prisma's `?schema=public`; leave that part out.
+
+**Tests** create and delete companies, so they refuse to run on a database without "test"
+in its name. Point all four URLs at `invoice_inbox_test`, then:
+
+```bash
+(cd packages/db && npx prisma migrate deploy)
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/scripts/create-roles.sql
+pnpm test                       # apps/web/scripts needs Ollama running
+```
+
+**Browser tests** drive the Chrome on your computer through the whole product, with a fake AI
+service: invitation, upload, correct, approve, export, delete, phone size, keyboard only.
+
+```bash
+pnpm --filter web run build && pnpm e2e
+```
+
+**4. Model and worker**, each in its own terminal:
+
+```bash
+ollama serve                    # first time only, in another terminal: ollama pull llava (4.7 GB)
+pnpm worker
+```
+
+**5. Send one invoice through:** open the invitation link, create the account, and drop
+`fixtures/invoices/AzureInterior.pdf` on the page. The worker reads it within seconds.
+
+## Accounts
+
+- **An owner can download everything** in Settings: one ZIP with every original file, its values,
+  corrections and history. The limit is 4 GB; prepare a larger one by hand.
+- **An owner can delete the account** in Settings, with the company name and their password. This
+  removes all invoices, files, people and history at once. What the AI cost per month stays,
+  under an id that no longer belongs to anyone. Older backups still hold the data.
+
+- **New company:** on the admin page, or `pnpm company:create "Name" owner@example.com`. There is no
+  public sign-up.
+- **Admins** run the service. They see every company with its counts, costs and problems, can add a
+  company and change its AI limit, but never see what is on an invoice. Only a command can make someone
+  an admin, not the website: `pnpm admin:add you@example.com`, or `admin:remove`. The person needs an
+  account first, so create your own company and accept its invitation. Then **Admin** appears in the menu.
+- **An admin can replace the owner's invitation only until someone joins.** Otherwise they could invite
+  themselves and read a customer's invoices.
+- **New team member:** an owner invites them in Settings. Links work once, for 7 days.
+- Links are emailed when `SMTP_URL` and `EMAIL_FROM` are set. Until then they are shown to
+  the person who created them.
+- **Sessions** last 24 hours after the last use. Resetting a password ends all of them.
+- **Limits:** 10 sign-in attempts per email address and 30 per IP address in 15 minutes.
 
 ## Roll back
 
-- **Schema/migration**: Prisma migrations are additive-only (CLAUDE.md) — there is no
-  `db:migrate:down`. Rolling back a bad migration means writing and applying a new
-  forward migration that undoes it, not reverting the migration file in place.
-- **Application code**: standard `git revert` / redeploy of the previous commit. No
-  release/version tagging exists yet to name "the previous deploy."
+- **On a server:** one command, `docs/SERVER.md`.
+- **The database** is never rolled back. Migrations only add things, so older code keeps working.
+  To undo a bad migration, write a new one.
 
 ## Reprocess a batch
 
-`pnpm worker` (→ `apps/web/scripts/worker.ts`) polls for `Document`s with `status:
-"UPLOADED"` across all tenants and runs each through `runExtractionPipeline`
-(`apps/web/scripts/pipeline.ts`): parse → resolve active schema → extract per field group
-→ validate → derive confidence → auto-approve or enqueue for review. Run once and exit
-(useful for batch/cron use) with:
+`pnpm worker` (`apps/web/scripts/worker.ts`) looks for waiting documents every 3 seconds and runs
+each through `runExtractionPipeline`: parse, extract, validate, score, then approve or send to
+review. `pnpm --filter web run worker --once` empties the queue and exits.
 
-```bash
-DATABASE_URL=... APP_DATABASE_URL=... pnpm --filter web run worker -- --once
-```
-
-Omit `--once` for a long-running poll loop (5s interval, `Ctrl+C` to stop). There is no
-real job queue (no Redis/BullMQ — unjustified at this scale) — this is single-process
-polling via the admin connection; `withTenant` still scopes every actual read/write
-through RLS. Failures (corrupt/encrypted/empty files, missing schema config) set
-`Document.status = FAILED` with a human-readable `failureReason`, never a crash.
+- **Several workers** can run side by side. The database hands each document to one worker.
+- **A crash or restart loses nothing.** A worker holds a document for 3 minutes and renews that
+  while it works. If it dies, another one starts the document again after that.
+- **Stopping** (`Ctrl+C`, or `SIGTERM` from a service manager) finishes the document in hand first.
+- **A temporary problem**, for example Ollama not running, is tried 3 times: at once, after 30
+  seconds and after 3 minutes. Then the document is marked as failed, with a reason. People can
+  press **Try again** in the inbox.
+- **A file that can never be read** (damaged, password protected, too many pages) fails at once.
 
 **Reprocessing replaces, not duplicates**: when `runExtractionPipeline` runs against a
 document that already has an `Extraction`, the new one is linked to the most recent prior
 one via `reprocessedFromId`, and any still-`PENDING` `ReviewItem` on the superseded
 extraction is marked `DONE` in the same transaction — a reviewer never edits a record
-that's no longer canonical. To reprocess by hand: reset the `Document.status` to
-`UPLOADED` and rerun the worker; `Extraction` history for the document is kept (not
+that's no longer canonical. To reprocess by hand: set the `Document.status` to
+`UPLOADED`, and the worker picks it up; `Extraction` history for the document is kept (not
 deleted), queryable via `reprocessedFromId` / `reprocessedBy`.
 
-`POST /api/documents` (multipart form: `tenantId`, `documentTypeId`, `file`) creates the
-`Document` row and writes the file to `storage/uploads/<tenantId>/`; the worker's next
-poll picks it up. It enforces a 20MB max file size, an allowed-extension check
-(pdf/jpg/jpeg/png/docx), and a per-tenant rate limit (10 uploads/60s) — the rate limit is
-in-memory and single-process only, a real limitation for a multi-instance deployment, not
-a placeholder. There is still no upload *UI* — this is API-only, verified via curl.
+**Upload limits:** 20 MB, 20 pages, 40 megapixels per image, 200 files per company in 10
+minutes. The type is decided from the file's contents. Each file is read in its own process,
+without access to any password, and stopped after 2 minutes.
+
+**Files** live under `STORAGE_DIR` in `tenants/<company>/documents/<document>/`: the original
+and its page images. Deleting a document deletes that folder and its rows. What remains is
+the audit trail: who did what to which document id, and when.
 
 ## Backup and restore
 
@@ -67,34 +150,44 @@ a placeholder. There is still no upload *UI* — this is API-only, verified via 
 DATABASE_URL=... pnpm db:backup
 ```
 
-Writes `backups/<timestamp>/` (gitignored) containing `db.dump` (a `pg_dump -Fc` dump of
-the whole database — every tenant, since there's no per-tenant export) and, if
-`storage/uploads/` exists, a `uploads/` copy of every original uploaded file — "including
-original files in object storage" (Gate 7), except there's no object storage service yet,
-so this is those same files on local disk. `manifest.json` records what was included.
+Writes `backups/<timestamp>/` (gitignored): `db.dump`, every company's data, and `files/`, a
+copy of `STORAGE_DIR`. **It is not encrypted.** Treat it like the live data.
 
 ```bash
-DATABASE_URL=... pnpm db:restore -- <backup-dir>
+DATABASE_URL=... pnpm db:restore <backup-dir>     # no `--` before the folder
 ```
 
 Defaults to a **dry run** that only prints what it would do. Add `--yes` to actually
-execute — this runs `pg_restore --clean --if-exists`, which drops and recreates every
-object in the target database, and overwrites `storage/uploads/` with the backup's copy.
-Verified end to end against a scratch database (`pg_dump` the real dev DB, restore into a
-throwaway database, diff row counts — matched exactly), never against a database anyone
-still needs without confirming the target first.
+execute: this drops and recreates every object in the target database, then copies the
+stored files back into `STORAGE_DIR`. The database part is all or nothing. Files already in
+`STORAGE_DIR` that are not in the backup are left there.
+
+Then give the app its access back. It has none until you do:
+
+```bash
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/scripts/create-roles.sql
+```
+
+On a new server, also set the three role passwords, as in the setup steps above.
+
+`pg_dump` must not be older than the server. If it is, the backup stops with "server version
+mismatch"; set `PG_BIN_DIR` to the matching version (see `.env.example`).
 
 Needs `pg_dump`/`pg_restore` reachable — set `PG_BIN_DIR` if they're not on PATH (common on
 Windows even when installed; the scripts also check the standard
 `C:\Program Files\PostgreSQL\<version>\bin` locations automatically).
 
-There is no automated/scheduled backup — this is a manual, on-demand script today.
+These two commands are for your own computer, and their backups are not encrypted. A server makes its
+own encrypted backup every day: `docs/SERVER.md`.
 
 ## Rotate keys
 
-- **Database credentials** (`dep_app`, the RLS-restricted app role; the admin/superuser
-  role used for `DATABASE_URL`): `ALTER ROLE <role> WITH PASSWORD '<new>'`, then update
-  the running process's `APP_DATABASE_URL` / `DATABASE_URL` env vars and restart. Nothing
+On a server: `docs/SERVER.md`, "Change a password, key or limit". On your own computer:
+
+- **`AUTH_SECRET`**: replace it and restart. Everyone has to sign in again.
+- **Database credentials** (`dep_app`, `dep_auth`, `dep_worker`, and the admin role used for
+  `DATABASE_URL`): `psql "$DATABASE_URL" -c '\password <role>'`, then update the matching
+  env var and restart. Nothing
   in this repo persists these to a file (CLAUDE.md: never write `.env*`/`secrets/`) — they
   live only in the deploying shell/process environment, so "rotate" is entirely an
   ops-side action.
@@ -126,21 +219,36 @@ extraction already created keeps resolving to the version it was created against
 extraction jobs pick up the new version via `getActiveSchemaVersion`. There is no admin UI
 for this yet — it's a function call today.
 
+## Measure accuracy
+
+1. `pnpm label` opens a page on this computer where you type what each sample invoice says. It never
+   shows what the AI read. Answers go to `fixtures/labels.json`, or to `private-samples/labels.json`
+   for your own invoices, which git ignores.
+2. `pnpm eval` reads every finished sample with the same code the worker uses, and compares.
+   `pnpm eval --save` also writes `docs/ACCURACY.md`.
+
+The comparison rules are in `docs/COMPARISON-RULES.md`. Mistakes are listed in
+`packages/eval/.eval-output/mistakes.json`, except those in held-back samples: looking at them would
+spoil the test.
+
 ## Cost per document
 
-`packages/extract/src/client.ts` logs `[llm] model=... durationMs=... promptTokens=...
-completionTokens=... costUsd=...` per call, and (since 2026-08-14) each call is also
-persisted as an `LlmCall` row (`tenant_id`, `document_id`, `extraction_id`, `purpose`,
-`model`, tokens, `duration_ms`, `cost_usd`) by `apps/web/scripts/pipeline.ts` in the same
-transaction as the rest of the extraction. View the aggregated report at:
+Every model call is saved as an `LlmCall` row (`purpose`, `model`, tokens, `duration_ms`,
+`cost_usd`). Prices are in `packages/extract/src/prices.ts`, with the date they were checked.
+A local model costs 0.
 
-```
-http://localhost:3000/admin?tenantId=<id>
+Monthly totals per company are in `ai_spending`, and are kept when documents are deleted:
+
+```bash
+psql "$DATABASE_URL" -c "select t.name, s.month, s.documents, s.cost_usd from ai_spending s left join tenants t on t.id = s.tenant_id order by 2 desc, 4 desc"
 ```
 
-Verified end to end: uploaded a real fixture, ran the worker, confirmed the resulting
-`LlmCall` rows and that the admin page renders their aggregated tokens/duration/cost for
-that document. **`costUsd` is hardcoded to `0`** — Ollama is free, so there's no real
-per-call cost model wired up yet; the number reported is real (not a placeholder), it's
-just currently always zero. If a paid provider is ever added, `costUsd` needs real
-per-token pricing before this number means anything.
+**Raise the limit for one company** (US dollars per month). Its paused invoices are read within
+a minute:
+
+```bash
+psql "$DATABASE_URL" -c "update tenants set ai_monthly_limit_usd = 20 where id = '<company id>'"
+```
+
+The limits for everyone are `AI_LIMIT_PER_BUSINESS_USD` and `AI_LIMIT_TOTAL_USD`. Restart the
+worker after changing them.

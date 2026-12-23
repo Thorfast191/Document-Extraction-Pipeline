@@ -1,40 +1,26 @@
-import { runEval, type EvalReport } from "./index.js";
-import type { DocumentTypeKey } from "./fixture-schemas.js";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { runEval } from "./index.js";
+import { report } from "./report.js";
 
-const TYPES: DocumentTypeKey[] = ["invoice", "purchase_order", "receipt"];
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const MISTAKES = path.join(ROOT, "packages/eval/.eval-output/mistakes.json");
 
-async function main() {
-  const reports: EvalReport[] = [];
-  for (const type of TYPES) {
-    console.log(`\n=== ${type} ===`);
-    const report = await runEval(type);
-    reports.push(report);
-    printReport(report);
-  }
+const run = await runEval(undefined, (done, total) => process.stderr.write(`\rRead ${done} of ${total}`));
+if (run.results.length === 0) {
+  console.log(`No accuracy numbers: none of the ${run.notLabelled + run.notAllowed} sample invoices can be measured yet.`);
+  console.log("Type in the correct answers with `pnpm label`.");
+} else {
+  const text = report(run, new Date().toISOString().slice(0, 10));
+  console.log(`\n${text}`);
+  if (process.argv.includes("--save")) await writeFile(path.join(ROOT, "docs/ACCURACY.md"), text);
+
+  // For improving the reader. Held-back invoices are left out on purpose: looking at them would spoil the test.
+  const mistakes = run.results
+    .filter((r) => !r.heldBack)
+    .map((r) => ({ file: r.file, failure: r.failure, fields: r.fields.filter((f) => !["right", "blank"].includes(f.verdict)), lines: r.lines }));
+  await mkdir(path.dirname(MISTAKES), { recursive: true });
+  await writeFile(MISTAKES, JSON.stringify(mistakes, null, 2));
+  console.log(`Mistakes in the tuning set: ${path.relative(process.cwd(), MISTAKES)}`);
 }
-
-function printReport(report: EvalReport) {
-  console.log(
-    `documents evaluated: ${report.documentsEvaluated} (skipped unlabeled: ${report.documentsSkippedUnlabeled})`,
-  );
-  if (report.documentsEvaluated === 0) {
-    console.log("No labeled documents for this type yet — see fixtures/labels.json.");
-    return;
-  }
-  console.log("field                 precision  recall  grounding  labeled-n");
-  for (const f of report.perField) {
-    console.log(
-      `${f.fieldKey.padEnd(20)}  ${pct(f.precision).padStart(8)}  ${pct(f.recall).padStart(5)}  ${pct(f.groundingRate).padStart(8)}  ${String(f.sampleSize).padStart(8)}`,
-    );
-  }
-  console.log(`STP-rate (simplified proxy, not the full Phase 5 formula): ${pct(report.stpRateSimplified)}`);
-}
-
-function pct(n: number): string {
-  return `${(n * 100).toFixed(0)}%`;
-}
-
-main().catch((err: unknown) => {
-  console.error(err instanceof Error ? (err.stack ?? err.message) : err);
-  process.exit(1);
-});

@@ -14,9 +14,13 @@ pnpm dev              # Next.js dev server
 pnpm typecheck        # tsc --noEmit (must pass before any commit)
 pnpm lint
 pnpm test             # vitest
-pnpm eval             # per-field accuracy against the labelled set
+pnpm e2e              # browser tests, after a build (docs/RUNBOOK.md)
+pnpm label            # type in the correct answers for the sample invoices
+pnpm eval             # per-field accuracy against the labelled set (--save writes docs/ACCURACY.md)
 pnpm db:migrate
 pnpm worker           # extraction job worker
+pnpm company:create   # new company + owner invitation (there is no public sign-up)
+pnpm admin:add        # let someone with an account open /admin (admin:remove takes it away)
 ```
 
 Use `pnpm`. Never `npm` or `yarn`.
@@ -31,7 +35,9 @@ packages/validate    type, format, cross-field arithmetic, reference lookups
 packages/review      queue, corrections, audit trail
 packages/export      CSV, JSON, webhook, integration adapters
 packages/eval        per-field accuracy and straight-through-processing rate
-apps/web             upload, review UI, schema editor, admin
+packages/storage     customer files on disk, addressed by checked keys
+apps/web             login, inbox, review UI, team settings, worker, monitor
+deploy               Docker setup, backups, deploy and rollback (docs/SERVER.md)
 ```
 
 Flow: upload -> parse -> classify document type -> load schema version -> extract fields
@@ -65,6 +71,20 @@ hiding a 60% total-amount field is a failed product.
   and the source location. This is the training signal and the accuracy record.
 - **No embeddings, no vector database, no chunking** unless a specific task provably
   requires it. Say why before adding one.
+
+## Security rules
+
+- The company and the user come **only** from the server-side session
+  (`apps/web/lib/session.ts`). Never read `tenantId` or `correctedBy` from a URL, body or header.
+- Every API route is wrapped in `authedRoute` and listed in `apps/web/app/api/attacks.test.ts`,
+  which fails for a route that is missing. Every page calls `requirePageSession()`.
+- `/api/admin` routes and `/admin` pages are for operators only (`{ operator: true }`, `session.isOperator`).
+  They are the one place where a company id comes from the URL. They get counts and costs from
+  `operator_company_usage`, and must never show or reach invoice data. The web app cannot make someone an operator.
+- `@dep/db/admin` bypasses tenant isolation. Operator scripts and tests only, never the web app.
+- `@dep/db/worker` hands out documents of every company. The worker only, never the web app.
+- Never log invoice contents, field values or file names. Use `apps/web/lib/log.ts`.
+- Never deploy, or change anything on a server, without the owner's approval for that step.
 
 ## Conventions
 
@@ -100,4 +120,5 @@ Never claim an accuracy improvement without eval numbers.
 - Do not add document types beyond the v1 type until v1 hits its accuracy target
 - Do not scaffold unrequested features
 - Do not write to `.env*` or `secrets/`
+- Do not fill in labels from a model's output, and do not look at mistakes in held-back samples
 - Do not send document content to any third-party service not explicitly approved here

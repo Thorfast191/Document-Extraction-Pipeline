@@ -7,3 +7,8 @@ allowBuilds:
   esbuild: true
   prisma: true
   tesseract.js: true
+# Fixed versions of indirect packages with known vulnerabilities.
+overrides:
+  '@xmldom/xmldom@<0.8.15': ^0.8.15
+  'source-map-js@<1.2.2': ^1.2.2
+  'postcss@<8.5.23': ^8.5.23

@@ -1,4 +1,4 @@
-import { adminPrisma } from "../src/client.js";
+import { adminPrisma } from "../src/admin.js";
 
 /**
  * Gate 2 seed script: one tenant, one document type, one schema version,

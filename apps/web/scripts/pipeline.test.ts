@@ -1,11 +1,20 @@
 import path from "node:path";
+import { copyFile, mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { adminPrisma } from "@dep/db";
+import { adminPrisma } from "@dep/db/admin";
+import { storagePath } from "@dep/storage";
 import { runExtractionPipeline } from "./pipeline.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "../../../");
+
+async function storeFixture(name: string): Promise<string> {
+  const key = path.join("test", name);
+  await mkdir(path.dirname(storagePath(key)), { recursive: true });
+  await copyFile(path.join(REPO_ROOT, "fixtures", name), storagePath(key));
+  return key;
+}
 
 /**
  * Exercises the real pipeline (the previously-missing "worker" logic) end
@@ -78,13 +87,13 @@ describe("runExtractionPipeline", () => {
   it(
     "parses, extracts, validates, and routes a real fixture without crashing",
     async () => {
-      const fixturePath = path.join(REPO_ROOT, "fixtures", "invoices", "AzureInterior.pdf");
+      const storageUri = await storeFixture("invoices/AzureInterior.pdf");
       const document = await adminPrisma.document.create({
         data: {
           tenantId,
           documentTypeId,
           originalFilename: "AzureInterior.pdf",
-          storageUri: fixturePath,
+          storageUri,
           status: "UPLOADED",
         },
       });
@@ -127,7 +136,7 @@ describe("runExtractionPipeline", () => {
         tenantId,
         documentTypeId,
         originalFilename: "empty.pdf",
-        storageUri: path.join(REPO_ROOT, "fixtures", "invoices", "AmazonWebServices.pdf") + ".does-not-exist",
+        storageUri: "test/does-not-exist.pdf",
         status: "UPLOADED",
       },
     });
@@ -143,13 +152,13 @@ describe("runExtractionPipeline", () => {
   it(
     "reprocessing a document links via reprocessedFromId and closes out the prior review item instead of duplicating",
     async () => {
-      const fixturePath = path.join(REPO_ROOT, "fixtures", "invoices", "AzureInterior.pdf");
+      const storageUri = await storeFixture("invoices/AzureInterior.pdf");
       const document = await adminPrisma.document.create({
         data: {
           tenantId,
           documentTypeId,
           originalFilename: "AzureInterior-reprocess.pdf",
-          storageUri: fixturePath,
+          storageUri,
           status: "UPLOADED",
         },
       });
@@ -195,7 +204,7 @@ describe("runExtractionPipeline", () => {
         tenantId,
         documentTypeId: otherType.id,
         originalFilename: "no-schema.jpg",
-        storageUri: path.join(REPO_ROOT, "fixtures", "receipts", "000.jpg"),
+        storageUri: await storeFixture("receipts/000.jpg"),
         status: "UPLOADED",
       },
     });

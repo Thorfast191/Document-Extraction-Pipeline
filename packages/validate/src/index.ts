@@ -42,6 +42,7 @@ const ARITHMETIC_TOLERANCE = 0.03;
 export function validateExtraction(extraction: ValidatableExtraction): ValidationResult[] {
   return [
     ...checkNeverWrongPresence(extraction),
+    ...checkTotalAboveZero(extraction),
     ...checkSubtotalTaxTotal(extraction),
     ...checkLineItemsSumToReference(extraction),
     ...checkDateAmbiguity(extraction),
@@ -62,15 +63,33 @@ function checkNeverWrongPresence(extraction: ValidatableExtraction): ValidationR
   });
 }
 
+/**
+ * Nobody sends an invoice for nothing, but a credit note, a paid invoice or a
+ * misread one can say 0 or less. All of those deserve a look.
+ */
+function checkTotalAboveZero(extraction: ValidatableExtraction): ValidationResult[] {
+  const total = parseAmount(extraction.fields.total_amount ?? null);
+  if (total === null) return [];
+  return [
+    {
+      ruleKey: "total_above_zero",
+      status: total > 0 ? "PASS" : "FAIL",
+      severity: total > 0 ? "INFO" : "WARNING",
+      message: total > 0 ? null : `The total is ${total}.`,
+      relatedFieldKeys: ["total_amount"],
+    },
+  ];
+}
+
 function checkSubtotalTaxTotal(extraction: ValidatableExtraction): ValidationResult[] {
   const ruleKey = "subtotal_plus_tax_equals_total";
   // Purchase order fixtures rarely expose subtotal/tax as distinct fields
   // (docs/PLAN.md §0.1) — the commercial_terms group only extracts total.
   if (extraction.documentTypeKey === "purchase_order") return [];
 
-  const subtotal = parseMoney(extraction.fields.subtotal ?? null);
-  const tax = parseMoney(extraction.fields.tax_amount ?? null);
-  const total = parseMoney(extraction.fields.total_amount ?? null);
+  const subtotal = parseAmount(extraction.fields.subtotal ?? null);
+  const tax = parseAmount(extraction.fields.tax_amount ?? null);
+  const total = parseAmount(extraction.fields.total_amount ?? null);
 
   if (subtotal === null || tax === null || total === null) {
     return [
@@ -126,7 +145,7 @@ function checkLineItemsSumToReference(extraction: ValidatableExtraction): Valida
     ];
   }
 
-  const amounts = extraction.lineItems.map((li) => parseMoney(li.amount ?? null));
+  const amounts = extraction.lineItems.map((li) => parseAmount(li.amount ?? null));
   if (amounts.some((a) => a === null)) {
     return [
       {
@@ -141,7 +160,7 @@ function checkLineItemsSumToReference(extraction: ValidatableExtraction): Valida
 
   const sum = amounts.reduce((a, b) => (a ?? 0) + (b ?? 0), 0) ?? 0;
   const referenceKey = extraction.fields.subtotal != null ? "subtotal" : "total_amount";
-  const reference = parseMoney(extraction.fields[referenceKey] ?? null);
+  const reference = parseAmount(extraction.fields[referenceKey] ?? null);
 
   if (reference === null) {
     return [
@@ -205,30 +224,30 @@ function ambiguousNumericDateInterpretations(value: string): string[] {
 }
 
 /**
- * Locale-agnostic money parsing: strips currency symbols/text, then infers
- * which separator is the decimal point from position rather than assuming
- * a locale (docs/PLAN.md §5 — "€24.99" and "€593,36" are both real values
- * in the fixture set, from documents in the same currency).
+ * Reads a printed amount or quantity. Ignores currency and units, and works out
+ * from the position which separator is the decimal point, because one country's
+ * invoices use both styles ("€24.99" and "€593,36" are both in fixtures/).
  */
-function parseMoney(value: string | null): number | null {
+export function parseAmount(value: string | null): number | null {
   if (value === null) return null;
-  const cleaned = value.replace(/[^0-9.,-]/g, "");
-  if (cleaned === "" || cleaned === "-") return null;
+  // A dot right after a letter belongs to the currency: "Rs. 500.00", "Tk.500".
+  const match = /(?:(?<!\p{L})[.,])?\d(?:[\d.,'’]|[ \u00a0\u202f](?=\d{3}(?!\d)))*/u.exec(value);
+  if (!match) return null;
+  let digits = match[0].replace(/['’\s]/g, "").replace(/[.,]+$/, "");
 
-  const lastComma = cleaned.lastIndexOf(",");
-  const lastDot = cleaned.lastIndexOf(".");
-  let normalized = cleaned;
-
+  const lastComma = digits.lastIndexOf(",");
+  const lastDot = digits.lastIndexOf(".");
   if (lastComma > -1 && lastDot > -1) {
-    normalized =
-      lastComma > lastDot
-        ? cleaned.replace(/\./g, "").replace(",", ".")
-        : cleaned.replace(/,/g, "");
+    digits = lastComma > lastDot ? digits.replace(/\./g, "").replace(",", ".") : digits.replace(/,/g, "");
+  } else if (/([.,]).*\1/.test(digits)) {
+    digits = digits.replace(/[.,]/g, ""); // the same separator twice: "1.234.567", "1,00,000"
   } else if (lastComma > -1) {
-    const digitsAfterComma = cleaned.length - lastComma - 1;
-    normalized = digitsAfterComma === 2 ? cleaned.replace(",", ".") : cleaned.replace(/,/g, "");
+    digits = /^[1-9]\d{0,2},\d{3}$/.test(digits) ? digits.replace(",", "") : digits.replace(",", ".");
   }
 
-  const num = Number.parseFloat(normalized);
-  return Number.isFinite(num) ? num : null;
+  const before = value.slice(0, match.index);
+  const after = value.slice(match.index + match[0].length);
+  const negative = /[-−]\s*[^\p{L}\d]*$/u.test(before) || /^[-−]\s*$/.test(after) || /^\s*\(.*\)\s*$/.test(value);
+  const number = Number.parseFloat(digits);
+  return Number.isFinite(number) ? (negative ? -number : number) : null;
 }

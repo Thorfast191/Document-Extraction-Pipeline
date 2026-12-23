@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validateExtraction, type ValidatableExtraction } from "./index.js";
+import { parseAmount, validateExtraction, type ValidatableExtraction } from "./index.js";
 
 function base(overrides: Partial<ValidatableExtraction> = {}): ValidatableExtraction {
   return {
@@ -24,6 +24,49 @@ describe("checkNeverWrongPresence", () => {
     const results = validateExtraction(base({ fields: { total_amount: "$100.00" } }));
     const r = results.find((x) => x.ruleKey === "never_wrong_present:total_amount");
     expect(r?.status).toBe("PASS");
+  });
+});
+
+describe("parseAmount", () => {
+  it.each([
+    ["$1,234.50", 1234.5],
+    ["€593,36", 593.36],
+    ["1.234,50 €", 1234.5],
+    ["1 234,50", 1234.5],
+    ["1\u00a0234\u00a0567", 1234567],
+    ["1'234.50 CHF", 1234.5],
+    ["₹1,00,000.00", 100000],
+    ["1,00,000", 100000],
+    ["1.234.567", 1234567],
+    ["1,234", 1234],
+    ["0,125", 0.125],
+    ["1,5", 1.5],
+    ["Rs. 500.00", 500],
+    ["Rs. 1,234.00", 1234],
+    ["Tk.500", 500],
+    ["RM9.00", 9],
+    [".50", 0.5],
+    ["1.00 kg", 1],
+    ["2 x 5", 2],
+    ["-5.00", -5],
+    ["-$5.00", -5],
+    ["$ -5.00", -5],
+    ["5.00-", -5],
+    ["(5.00)", -5],
+    ["100.", 100],
+  ])("reads %s as %d", (text, amount) => expect(parseAmount(text)).toBe(amount));
+
+  it.each(["", "-", "free", "n/a", "Rs."])("finds no amount in %j", (text) => expect(parseAmount(text)).toBeNull());
+});
+
+describe("total above zero", () => {
+  it.each([
+    ["0.00", "FAIL"],
+    ["-12.00", "FAIL"],
+    ["0.01", "PASS"],
+  ])("%s: %s", (total, status) => {
+    const results = validateExtraction(base({ fields: { total_amount: total } }));
+    expect(results.find((r) => r.ruleKey === "total_above_zero")?.status).toBe(status);
   });
 });
 

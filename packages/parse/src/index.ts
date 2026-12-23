@@ -1,10 +1,11 @@
 import { stat } from "node:fs/promises";
-import { parsePdf } from "./pdf.js";
+import { parsePdf, TooManyPagesError } from "./pdf.js";
 import { parseImage } from "./image.js";
 import { parseDocx } from "./docx.js";
 import type { ParseFailureKind, ParseInput, ParseOutcome } from "./types.js";
 
 export * from "./types.js";
+export { parseDocumentIsolated } from "./isolated.js";
 
 const IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/jpg", "image/png"]);
 const DOCX_MIME_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
@@ -34,7 +35,7 @@ export async function parseDocument(input: ParseInput): Promise<ParseOutcome> {
 
   try {
     if (input.mimeType === "application/pdf") {
-      return { ok: true, document: await parsePdf(input.storageUri, input.outputDir) };
+      return { ok: true, document: await parsePdf(input.storageUri, input.outputDir, input.maxPages) };
     }
     if (IMAGE_MIME_TYPES.has(input.mimeType)) {
       return { ok: true, document: await parseImage(input.storageUri, input.outputDir) };
@@ -49,6 +50,7 @@ export async function parseDocument(input: ParseInput): Promise<ParseOutcome> {
 }
 
 function classifyParseError(err: unknown): { kind: ParseFailureKind; reason: string } {
+  if (err instanceof TooManyPagesError) return { kind: "TOO_MANY_PAGES", reason: err.message };
   const name = err && typeof err === "object" && "name" in err ? String((err as { name: unknown }).name) : "";
   const reason = messageOf(err);
 

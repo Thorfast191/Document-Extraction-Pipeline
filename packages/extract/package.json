@@ -13,7 +13,10 @@
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
-    "@dep/parse": "workspace:*"
+    "@anthropic-ai/sdk": "~1.23.0",
+    "@dep/parse": "workspace:*",
+    "@dep/validate": "workspace:*",
+    "@napi-rs/canvas": "^0.1.100"
   },
   "devDependencies": {
     "@types/node": "^20.16.10",

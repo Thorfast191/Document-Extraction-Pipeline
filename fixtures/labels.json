@@ -1,5 +1,5 @@
 {
-  "instructions": "Fill in each null field with the exact value as it appears in the corresponding fixture file (fixtures/<documentType-plural>/<file>). Leave a field null only if it is genuinely absent from the document. For lineItems, push one object per row using the keys listed in lineItemFieldsHint (e.g. {\"description\": \"Widget\", \"quantity\": \"2\", \"unit_price\": \"5.00\", \"amount\": \"10.00\"}). At least 20 documents should be labeled before `pnpm eval` numbers are meaningful (BUILD-SPEC.md Phase 4).",
+  "instructions": "The correct answers for the sample invoices, typed in by a person with `pnpm label`. null means it is not on the invoice, once done is true. heldBack samples are never looked at while improving the reader. Purchase orders and receipts are not used in version 1.",
   "documents": [
     {
       "documentType": "invoice",
@@ -14,13 +14,9 @@
         "tax_amount": null,
         "total_amount": null
       },
-      "lineItemFieldsHint": [
-        "description",
-        "quantity",
-        "unit_price",
-        "amount"
-      ],
-      "lineItems": []
+      "lineItems": [],
+      "done": false,
+      "heldBack": false
     },
     {
       "documentType": "invoice",
@@ -35,13 +31,9 @@
         "tax_amount": null,
         "total_amount": null
       },
-      "lineItemFieldsHint": [
-        "description",
-        "quantity",
-        "unit_price",
-        "amount"
-      ],
-      "lineItems": []
+      "lineItems": [],
+      "done": false,
+      "heldBack": false
     },
     {
       "documentType": "invoice",
@@ -56,13 +48,9 @@
         "tax_amount": null,
         "total_amount": null
       },
-      "lineItemFieldsHint": [
-        "description",
-        "quantity",
-        "unit_price",
-        "amount"
-      ],
-      "lineItems": []
+      "lineItems": [],
+      "done": false,
+      "heldBack": false
     },
     {
       "documentType": "invoice",
@@ -77,13 +65,9 @@
         "tax_amount": null,
         "total_amount": null
       },
-      "lineItemFieldsHint": [
-        "description",
-        "quantity",
-        "unit_price",
-        "amount"
-      ],
-      "lineItems": []
+      "lineItems": [],
+      "done": false,
+      "heldBack": false
     },
     {
       "documentType": "invoice",
@@ -98,13 +82,9 @@
         "tax_amount": null,
         "total_amount": null
       },
-      "lineItemFieldsHint": [
-        "description",
-        "quantity",
-        "unit_price",
-        "amount"
-      ],
-      "lineItems": []
+      "lineItems": [],
+      "done": false,
+      "heldBack": false
     },
     {
       "documentType": "invoice",
@@ -119,13 +99,9 @@
         "tax_amount": null,
         "total_amount": null
       },
-      "lineItemFieldsHint": [
-        "description",
-        "quantity",
-        "unit_price",
-        "amount"
-      ],
-      "lineItems": []
+      "lineItems": [],
+      "done": false,
+      "heldBack": false
     },
     {
       "documentType": "invoice",
@@ -140,13 +116,9 @@
         "tax_amount": null,
         "total_amount": null
       },
-      "lineItemFieldsHint": [
-        "description",
-        "quantity",
-        "unit_price",
-        "amount"
-      ],
-      "lineItems": []
+      "lineItems": [],
+      "done": false,
+      "heldBack": false
     },
     {
       "documentType": "invoice",
@@ -161,13 +133,9 @@
         "tax_amount": null,
         "total_amount": null
       },
-      "lineItemFieldsHint": [
-        "description",
-        "quantity",
-        "unit_price",
-        "amount"
-      ],
-      "lineItems": []
+      "lineItems": [],
+      "done": false,
+      "heldBack": false
     },
     {
       "documentType": "invoice",
@@ -182,13 +150,9 @@
         "tax_amount": null,
         "total_amount": null
       },
-      "lineItemFieldsHint": [
-        "description",
-        "quantity",
-        "unit_price",
-        "amount"
-      ],
-      "lineItems": []
+      "lineItems": [],
+      "done": false,
+      "heldBack": false
     },
     {
       "documentType": "invoice",
@@ -203,13 +167,9 @@
         "tax_amount": null,
         "total_amount": null
       },
-      "lineItemFieldsHint": [
-        "description",
-        "quantity",
-        "unit_price",
-        "amount"
-      ],
-      "lineItems": []
+      "lineItems": [],
+      "done": false,
+      "heldBack": false
     },
     {
       "documentType": "invoice",
@@ -224,13 +184,9 @@
         "tax_amount": null,
         "total_amount": null
       },
-      "lineItemFieldsHint": [
-        "description",
-        "quantity",
-        "unit_price",
-        "amount"
-      ],
-      "lineItems": []
+      "lineItems": [],
+      "done": false,
+      "heldBack": false
     },
     {
       "documentType": "purchase_order",

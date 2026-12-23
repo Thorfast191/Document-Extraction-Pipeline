@@ -1,6 +1,6 @@
-import { mkdir, copyFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { loadImage } from "@napi-rs/canvas";
+import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { computeBlockKey } from "./block-key.js";
 import { groupIntoLines } from "./layout.js";
 import { detectTables } from "./table-detect.js";
@@ -18,7 +18,7 @@ const HEADING_MAX_WORDS = 8;
 export async function parseImage(storageUri: string, outputDir: string): Promise<ParsedDocument> {
   await mkdir(outputDir, { recursive: true });
   const imageUri = path.join(outputDir, `page-1${path.extname(storageUri) || ".jpg"}`);
-  await copyFile(storageUri, imageUri);
+  await writeFile(imageUri, await upright(await readFile(storageUri)));
 
   const dimensions = await loadImage(imageUri);
 
@@ -98,6 +98,20 @@ export async function parseImage(storageUri: string, outputDir: string): Promise
   };
 
   return { pages: [page], blocks };
+}
+
+/**
+ * Phones save a photo lying on its side, with a tag that says how to turn it.
+ * The browser and the image library obey that tag, the OCR only sometimes, and
+ * then the boxes would point at the wrong place. So the page is saved already
+ * turned, without the tag. Files without such tags are kept exactly as they are.
+ */
+async function upright(bytes: Buffer): Promise<Buffer> {
+  if (!bytes.subarray(0, 64 * 1024).includes("Exif\0\0")) return bytes;
+  const image = await loadImage(bytes); // turned as the tag says
+  const canvas = createCanvas(image.width, image.height);
+  canvas.getContext("2d").drawImage(image, 0, 0);
+  return canvas.encode("jpeg", 95);
 }
 
 function averageConfidence(items: Array<{ confidence?: number }>): number | undefined {

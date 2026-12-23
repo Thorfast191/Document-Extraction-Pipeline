@@ -1,186 +1,152 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import { parseDocument } from "@dep/parse";
-import { extractFieldGroup, type ExtractedFieldValue } from "@dep/extract";
-import { FIELD_SPECS, mimeTypeForFile, type DocumentTypeKey } from "./fixture-schemas.js";
+import { aiSettings, readDocument, LlmCallError } from "@dep/extract";
+import { parseDocumentIsolated } from "@dep/parse";
+import { INVOICE_FIELDS } from "@dep/schema";
+import { compareRows, compareValue, type Verdict } from "./compare.js";
+import { loadSamples, type Sample, type SampleFolders } from "./labels.js";
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = path.resolve(__dirname, "../../../");
-const FIXTURES_DIR = path.join(REPO_ROOT, "fixtures");
-const LABELS_PATH = path.join(FIXTURES_DIR, "labels.json");
-const OUTPUT_DIR = path.join(__dirname, "..", ".eval-output");
-
-const FOLDER_BY_TYPE: Record<DocumentTypeKey, string> = {
-  invoice: "invoices",
-  purchase_order: "purchase_orders",
-  receipt: "receipts",
-};
-
-const LABEL_BY_TYPE: Record<DocumentTypeKey, string> = {
-  invoice: "Invoice",
-  purchase_order: "Purchase Order",
-  receipt: "Receipt",
-};
-
-interface LabelDocument {
-  documentType: DocumentTypeKey;
+/** How the product did on one invoice, next to what a person says is on it. */
+export interface SampleResult {
   file: string;
-  fields: Record<string, string | null>;
-  lineItems: Array<Record<string, string | null>>;
-}
-interface LabelsFile {
-  documents: LabelDocument[];
-}
-
-export interface PerFieldAccuracy {
-  fieldKey: string;
-  precision: number;
-  recall: number;
-  groundingRate: number;
-  /** Number of documents where this field had a human-entered ground-truth value. */
-  sampleSize: number;
+  isPrivate: boolean;
+  heldBack: boolean;
+  fields: Array<{ key: string; verdict: Verdict; expected: string | null; read: string | null }>;
+  lines: Array<"right" | "wrong" | "missed" | "invented">;
+  cells: Array<{ key: string; verdict: Verdict }>;
+  /** Would skip review if auto-approval were on. */
+  autoApproved: boolean;
+  costUsd: number;
+  seconds: number;
+  /** Set when the file could not be read at all. Every value then counts as missed. */
+  failure: string | null;
 }
 
-export interface EvalReport {
-  documentTypeKey: string;
-  documentsEvaluated: number;
-  documentsSkippedUnlabeled: number;
-  perField: PerFieldAccuracy[];
-  /**
-   * Simplified proxy: fraction of evaluated documents where every field
-   * either matched ground truth or was correctly identified as absent.
-   * The real STP-rate formula (docs/PLAN.md §3) additionally requires
-   * validation results and the full 5-signal confidence score — that
-   * wiring doesn't exist until Phase 5, so this is not that number. Do not
-   * report it as such.
-   */
-  stpRateSimplified: number;
-  generatedAt: string;
+export interface EvalRun {
+  model: string;
+  results: SampleResult[];
+  notLabelled: number;
+  /** Private samples left out because customer files may not go to the hosted model yet. */
+  notAllowed: number;
 }
 
-interface FieldTally {
-  tp: number;
-  fp: number;
-  fn: number;
-  groundedCount: number;
-  extractedCount: number;
-  labeledCount: number;
-}
+const HEADER = INVOICE_FIELDS.filter((f) => !f.isLineItem);
+const COLUMNS = INVOICE_FIELDS.filter((f) => f.isLineItem);
+const MIME: Record<string, string> = { ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg" };
 
-/**
- * Runs extraction against every hand-labeled fixture of the given document
- * type and reports per-field precision/recall/grounding-rate, per
- * BUILD-SPEC.md Phase 4. Ground truth comes from fixtures/labels.json —
- * documents with no non-null field values are skipped (unlabeled), not
- * counted as failures.
- */
-export async function runEval(documentTypeKey: DocumentTypeKey): Promise<EvalReport> {
-  const labelsFile = JSON.parse(await readFile(LABELS_PATH, "utf-8")) as LabelsFile;
-  const allOfType = labelsFile.documents.filter((d) => d.documentType === documentTypeKey);
-  const candidates = allOfType.filter((d) => Object.values(d.fields).some((v) => v !== null));
+/** Reads every labelled sample with the same code the worker uses, and compares. */
+export async function runEval(folders?: SampleFolders, onProgress?: (done: number, total: number) => void): Promise<EvalRun> {
+  const settings = aiSettings();
+  const samples = await loadSamples(folders);
+  const labelled = samples.filter((s) => s.label.done);
+  const allowed = labelled.filter((s) => !s.isPrivate || !settings.hosted || process.env.HOSTED_AI_DOCUMENTS === "all");
 
-  const fieldSpecs = FIELD_SPECS[documentTypeKey];
-  const groupKeys = [...new Set(fieldSpecs.map((f) => f.groupKey))];
-  const tallies = new Map<string, FieldTally>(
-    fieldSpecs.map((f) => [f.key, { tp: 0, fp: 0, fn: 0, groundedCount: 0, extractedCount: 0, labeledCount: 0 }]),
+  const results: SampleResult[] = [];
+  const queue = [...allowed];
+  // A hosted service can read several at once. A local model only gets slower.
+  await Promise.all(
+    Array.from({ length: settings.hosted ? 4 : 1 }, async () => {
+      for (let sample = queue.shift(); sample; sample = queue.shift()) {
+        results.push(await readSample(sample));
+        onProgress?.(results.length, allowed.length);
+      }
+    }),
   );
-
-  let perfectDocuments = 0;
-  let parseFailures = 0;
-
-  for (const doc of candidates) {
-    const storageUri = path.join(FIXTURES_DIR, FOLDER_BY_TYPE[documentTypeKey], doc.file);
-    const mimeType = mimeTypeForFile(doc.file);
-    const outputDir = path.join(OUTPUT_DIR, documentTypeKey, path.parse(doc.file).name);
-
-    const outcome = await parseDocument({ storageUri, mimeType, outputDir });
-    if (!outcome.ok) {
-      console.error(`SKIP ${doc.file}: parse failed [${outcome.kind}] — ${outcome.reason}`);
-      parseFailures++;
-      continue;
-    }
-    const parsed = outcome.document;
-
-    const extractedByKey = new Map<string, ExtractedFieldValue>();
-    for (const groupKey of groupKeys) {
-      const groupFields = fieldSpecs.filter((f) => f.groupKey === groupKey);
-      try {
-        const values = await extractFieldGroup({
-          parsed,
-          fields: groupFields,
-          documentTypeLabel: LABEL_BY_TYPE[documentTypeKey],
-        });
-        for (const v of values) extractedByKey.set(v.fieldKey, v);
-      } catch (err) {
-        console.error(
-          `  extraction failed for ${doc.file} group=${groupKey}: ${err instanceof Error ? err.message : String(err)}`,
-        );
-      }
-    }
-
-    let documentPerfect = true;
-    for (const field of fieldSpecs) {
-      const tally = tallies.get(field.key)!;
-      const labelValue = doc.fields[field.key] ?? null;
-      const extracted = extractedByKey.get(field.key);
-      const extractedValue = extracted?.value ?? null;
-
-      if (labelValue !== null) tally.labeledCount++;
-      if (extractedValue !== null) {
-        tally.extractedCount++;
-        if (extracted?.grounded) tally.groundedCount++;
-      }
-
-      const matches = labelValue !== null && extractedValue !== null && valuesMatch(labelValue, extractedValue);
-
-      if (labelValue !== null && extractedValue !== null) {
-        if (matches) tally.tp++;
-        else {
-          tally.fp++;
-          tally.fn++;
-        }
-      } else if (labelValue === null && extractedValue !== null) {
-        tally.fp++;
-      } else if (labelValue !== null && extractedValue === null) {
-        tally.fn++;
-      }
-
-      const fieldOk = labelValue === null ? extractedValue === null : matches;
-      if (!fieldOk) documentPerfect = false;
-    }
-
-    if (documentPerfect) perfectDocuments++;
-  }
-
-  const documentsEvaluated = candidates.length - parseFailures;
-
-  const perField: PerFieldAccuracy[] = fieldSpecs.map((f) => {
-    const t = tallies.get(f.key)!;
-    return {
-      fieldKey: f.key,
-      precision: ratio(t.tp, t.tp + t.fp),
-      recall: ratio(t.tp, t.tp + t.fn),
-      groundingRate: ratio(t.groundedCount, t.extractedCount),
-      sampleSize: t.labeledCount,
-    };
-  });
-
   return {
-    documentTypeKey,
-    documentsEvaluated,
-    documentsSkippedUnlabeled: allOfType.length - candidates.length,
-    perField,
-    stpRateSimplified: ratio(perfectDocuments, documentsEvaluated),
-    generatedAt: new Date().toISOString(),
+    model: settings.model,
+    results: results.sort((a, b) => a.file.localeCompare(b.file)),
+    notLabelled: samples.length - labelled.length,
+    notAllowed: labelled.length - allowed.length,
   };
 }
 
-function ratio(numerator: number, denominator: number): number {
-  return denominator === 0 ? 0 : numerator / denominator;
+async function readSample({ path: file, isPrivate, label }: Sample): Promise<SampleResult> {
+  const outputDir = await mkdtemp(path.join(os.tmpdir(), "eval-"));
+  const started = Date.now();
+  let costUsd = 0;
+  const finish = (read: Record<string, string | null>, rows: Array<Record<string, string | null>>, autoApproved: boolean, failure: string | null) => ({
+    file: label.file,
+    isPrivate,
+    heldBack: label.heldBack,
+    fields: HEADER.map((f) => {
+      const [expected, value] = [label.fields[f.key] ?? null, read[f.key] ?? null];
+      return { key: f.key, verdict: compareValue(f, expected, value), expected, read: value };
+    }),
+    ...compareRows(COLUMNS, label.lineItems, rows),
+    autoApproved,
+    costUsd,
+    seconds: (Date.now() - started) / 1000,
+    failure,
+  });
+  try {
+    const mimeType = MIME[path.extname(file).toLowerCase()] ?? "";
+    const outcome = await parseDocumentIsolated({ storageUri: file, mimeType, outputDir }, { timeoutMs: 120_000 });
+    if (!outcome.ok) return finish({}, [], false, outcome.kind);
+    const reading = await readDocument({
+      parsed: outcome.document,
+      fields: INVOICE_FIELDS,
+      documentTypeKey: "invoice",
+      documentTypeLabel: "Invoice",
+      onCall: ({ call }) => {
+        costUsd += call.costUsd;
+      },
+    });
+    return finish(
+      Object.fromEntries([...reading.fields].map(([key, v]) => [key, v.value])),
+      reading.lineItems.map((row) => Object.fromEntries(row.values.map((v) => [v.fieldKey, v.value]))),
+      reading.clearsEveryCheck,
+      null,
+    );
+  } catch (err) {
+    if (!(err instanceof LlmCallError)) throw err;
+    // The service being away says nothing about accuracy, so it must not end up in the numbers.
+    if (err.temporary) throw new Error("The AI model could not be reached. Nothing was measured.", { cause: err });
+    costUsd += err.costUsd;
+    return finish({}, [], false, "MODEL_FAILED");
+  } finally {
+    await rm(outputDir, { recursive: true, force: true });
+  }
 }
 
-function valuesMatch(a: string, b: string): boolean {
-  const normalize = (s: string) => s.toLowerCase().replace(/[\s,$€£₹]/g, "").trim();
-  return normalize(a) === normalize(b);
+export interface Score {
+  right: number;
+  /** Everything except values that are neither on the invoice nor read. */
+  counted: number;
+}
+
+export interface Summary {
+  invoices: number;
+  perField: Array<{ key: string; label: string; score: Score; wrong: number; missed: number; invented: number }>;
+  lines: Score;
+  cells: Score;
+  autoApproved: number;
+  /** Auto-approved although at least one value is not right. The number that matters most. */
+  silentlyWrong: number;
+  silentlyWrongTotals: number;
+  costUsd: number;
+  seconds: number;
+}
+
+export function summarise(results: SampleResult[]): Summary {
+  const all = results.flatMap((r) => r.fields);
+  const lines = results.flatMap((r) => r.lines);
+  const cells = results.flatMap((r) => r.cells).filter((c) => c.verdict !== "blank");
+  const approved = results.filter((r) => r.autoApproved);
+  const ok = (verdict: Verdict) => verdict === "right" || verdict === "blank";
+  return {
+    invoices: results.length,
+    perField: HEADER.map(({ key, label }) => {
+      const count = (verdict: Verdict) => all.filter((f) => f.key === key && f.verdict === verdict).length;
+      const [right, wrong, missed, invented] = [count("right"), count("wrong"), count("missed"), count("invented")];
+      return { key, label, score: { right, counted: right + wrong + missed + invented }, wrong, missed, invented };
+    }),
+    lines: { right: lines.filter((l) => l === "right").length, counted: lines.length },
+    cells: { right: cells.filter((c) => c.verdict === "right").length, counted: cells.length },
+    autoApproved: approved.length,
+    silentlyWrong: approved.filter((r) => r.fields.some((f) => !ok(f.verdict)) || r.lines.some((l) => l !== "right")).length,
+    silentlyWrongTotals: approved.filter((r) => r.fields.some((f) => f.key === "total_amount" && !ok(f.verdict))).length,
+    costUsd: results.reduce((sum, r) => sum + r.costUsd, 0),
+    seconds: results.reduce((sum, r) => sum + r.seconds, 0),
+  };
 }

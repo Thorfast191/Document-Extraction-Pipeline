@@ -1,0 +1,18 @@
+# Only what the app needs. Nothing private may ever end up in an image.
+**/node_modules
+**/.next
+**/.env*
+**/*.log
+**/*.tsbuildinfo
+**/.eval-output
+**/.e2e-output
+**/.DS_Store
+.git
+.claude
+backups
+storage
+private-samples
+docs
+deploy
+apps/web/e2e
+packages/eval/eng.traineddata

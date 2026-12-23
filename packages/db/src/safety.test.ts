@@ -38,9 +38,22 @@ describe("database configuration safety", () => {
     );
   });
 
-  it("accepts the two restricted roles", async () => {
+  it("accepts the restricted roles", async () => {
     await assertRoleObeysRls("APP_DATABASE_URL", connect(process.env.APP_DATABASE_URL));
     await assertRoleObeysRls("AUTH_DATABASE_URL", connect(process.env.AUTH_DATABASE_URL));
+    await assertRoleObeysRls("WORKER_DATABASE_URL", connect(process.env.WORKER_DATABASE_URL));
+  });
+
+  it("gives the worker login no table, and nobody else its functions", async () => {
+    const worker = connect(process.env.WORKER_DATABASE_URL);
+    await expect(worker.document.findMany()).rejects.toThrow(/permission denied/);
+    await expect(worker.user.findMany()).rejects.toThrow(/permission denied/);
+    await expect(worker.tenant.findMany()).rejects.toThrow(/permission denied/);
+    for (const url of [process.env.APP_DATABASE_URL, process.env.AUTH_DATABASE_URL]) {
+      const other = connect(url);
+      await expect(other.$queryRaw`SELECT * FROM worker_claim_document('t', 1)`).rejects.toThrow(/permission denied/);
+      await expect(other.$queryRaw`SELECT * FROM worker_ai_spending('t', '2026-01')`).rejects.toThrow(/permission denied/);
+    }
   });
 
   it("keeps logins and invoices apart", async () => {

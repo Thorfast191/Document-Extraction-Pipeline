@@ -1,16 +1,14 @@
-import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { adminPrisma } from "@dep/db/admin";
-import { documentKey, putFile } from "@dep/storage";
 import { fakeAnthropic, type FakeReply, type SeenRequest } from "../../../packages/extract/test/fake-anthropic";
 import { makePdf } from "../../../packages/parse/test/make-pdf";
 import { currentMonth } from "../lib/ai-budget";
-import { closeAll, makeCompany, removeCompany, type Company } from "../test/harness";
+import { claimFor, closeAll, makeCompany, removeCompany, uploadFor, type Company } from "../test/harness";
 import { checkAiConfig } from "./hosted-ai";
-import { processDocument } from "./worker";
+import { processClaim } from "./worker";
 
 const SAMPLE = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../../fixtures/invoices/AzureInterior.pdf");
 
@@ -57,12 +55,12 @@ describe("reading with a hosted model", () => {
   let b: Company;
   let server: Awaited<ReturnType<typeof fakeAnthropic>>;
   let answer: (request: SeenRequest, n: number) => FakeReply;
-  let waiting: Array<{ id: string; tenantId: string }>;
+  let waiting: string[];
 
   /** Like the worker's own loop, but leaves other tests' documents alone. */
   async function processWaiting(): Promise<number> {
     let processed = 0;
-    for (const document of waiting) if (await processDocument(document)) processed++;
+    for (const id of waiting) if ((await processClaim(await claimFor(id))) !== "paused") processed++;
     return processed;
   }
 
@@ -98,14 +96,8 @@ describe("reading with a hosted model", () => {
   });
 
   async function upload(company: Company, bytes: Buffer = HOSTILE): Promise<string> {
-    const type = await adminPrisma.documentType.findUniqueOrThrow({ where: { key: "invoice" } });
-    const id = randomUUID();
-    const storageUri = `${documentKey(company.tenantId, id)}/original.pdf`;
-    await putFile(storageUri, bytes);
-    await adminPrisma.document.create({
-      data: { id, tenantId: company.tenantId, documentTypeId: type.id, originalFilename: "x.pdf", storageUri, mimeType: "application/pdf" },
-    });
-    waiting.push({ id, tenantId: company.tenantId });
+    const id = await uploadFor(company.tenantId, bytes);
+    waiting.push(id);
     return id;
   }
   const load = (id: string) =>
@@ -157,9 +149,16 @@ describe("reading with a hosted model", () => {
     it("would be approved by today's checks if auto-approval were on", async () => {
       vi.stubEnv("AUTO_APPROVE", "on");
       answer = answers(OBEYED);
-      const id = await upload(a);
+      const fresh = await makeCompany("Fresh"); // no earlier copy of this invoice
+      const first = await upload(fresh);
       await processWaiting();
-      expect((await load(id)).status).toBe("APPROVED");
+      expect((await load(first)).status).toBe("APPROVED");
+
+      // The same invoice again goes to a person, whatever the checks say.
+      const again = await upload(fresh);
+      await processWaiting();
+      expect((await load(again)).status).toBe("NEEDS_REVIEW");
+      await removeCompany(fresh.tenantId);
     });
 
     it("fails the arithmetic check when only the total is changed, even with auto-approval on", async () => {
@@ -186,7 +185,7 @@ describe("reading with a hosted model", () => {
       expect((await load(paused)).llmCalls).toHaveLength(0);
 
       await adminPrisma.tenant.update({ where: { id: a.tenantId }, data: { aiMonthlyLimitUsd: 50 } });
-      waiting = waiting.filter((d) => d.id === paused);
+      waiting = waiting.filter((id) => id === paused);
       expect(await processWaiting()).toBe(1);
       expect(await load(paused)).toMatchObject({ status: "NEEDS_REVIEW", failureReason: null });
     });

@@ -8,7 +8,8 @@
     "start": "next start",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "worker": "tsx scripts/worker.ts",
-    "company:create": "tsx scripts/create-company.ts"
+    "company:create": "tsx scripts/create-company.ts",
+    "e2e": "playwright test"
   },
   "dependencies": {
     "@dep/db": "workspace:*",

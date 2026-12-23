@@ -45,24 +45,33 @@ pnpm db:migrate                                                  # tables, RLS, 
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/scripts/create-roles.sql
 psql "$DATABASE_URL" -c '\password dep_app'                      # asks for it; keeps it out of shell history
 psql "$DATABASE_URL" -c '\password dep_auth'
+psql "$DATABASE_URL" -c '\password dep_worker'
 pnpm company:create "My Company" me@example.com                  # prints an invitation link for the owner
 pnpm dev                                                         # http://localhost:3000
 ```
 
-- The app refuses to start if `APP_DATABASE_URL` or `AUTH_DATABASE_URL` is missing, is the
-  admin login, or uses a role that can get around row-level security.
+- The website needs `APP_DATABASE_URL` and `AUTH_DATABASE_URL`; the worker needs
+  `APP_DATABASE_URL` and `WORKER_DATABASE_URL`. Neither needs the admin login. They refuse to
+  start if one is missing, is the admin login, or can get around row-level security.
 - Run `create-roles.sql` again after any migration that adds a table. It grants access only
   to tables with row-level security.
 - `pnpm typecheck` fails until `pnpm db:migrate` has generated the Prisma client.
 - `psql` rejects a URL containing Prisma's `?schema=public`; leave that part out.
 
 **Tests** create and delete companies, so they refuse to run on a database without "test"
-in its name. Point all three URLs at `invoice_inbox_test`, then:
+in its name. Point all four URLs at `invoice_inbox_test`, then:
 
 ```bash
 (cd packages/db && npx prisma migrate deploy)
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/scripts/create-roles.sql
 pnpm test                       # apps/web/scripts needs Ollama running
+```
+
+**Browser tests** drive the Chrome on your computer through the whole product, with a fake AI
+service: invitation, upload, correct, approve, export, delete, phone size, keyboard only.
+
+```bash
+pnpm --filter web run build && pnpm e2e
 ```
 
 **4. Model and worker**, each in its own terminal:
@@ -76,6 +85,12 @@ pnpm worker
 `fixtures/invoices/AzureInterior.pdf` on the page. The worker reads it within seconds.
 
 ## Accounts
+
+- **An owner can download everything** in Settings: one ZIP with every original file, its values,
+  corrections and history. The limit is 4 GB; prepare a larger one by hand.
+- **An owner can delete the account** in Settings, with the company name and their password. This
+  removes all invoices, files, people and history at once. What the AI cost per month stays,
+  under an id that no longer belongs to anyone. Older backups still hold the data.
 
 - **New company:** `pnpm company:create "Name" owner@example.com`. There is no public sign-up.
 - **New team member:** an owner invites them in Settings. Links work once, for 7 days.
@@ -94,31 +109,25 @@ pnpm worker
 
 ## Reprocess a batch
 
-`pnpm worker` (→ `apps/web/scripts/worker.ts`) polls for `Document`s with `status:
-"UPLOADED"` across all tenants and runs each through `runExtractionPipeline`
-(`apps/web/scripts/pipeline.ts`): parse → resolve active schema → extract per field group
-→ validate → derive confidence → auto-approve or enqueue for review. Run once and exit
-(useful for batch/cron use) with:
+`pnpm worker` (`apps/web/scripts/worker.ts`) looks for waiting documents every 3 seconds and runs
+each through `runExtractionPipeline`: parse, extract, validate, score, then approve or send to
+review. `pnpm --filter web run worker --once` empties the queue and exits.
 
-```bash
-pnpm --filter web run worker --once
-```
-
-Omit `--once` for a long-running poll loop (5s interval, `Ctrl+C` to stop). There is no
-real job queue (no Redis/BullMQ — unjustified at this scale) — this is single-process
-polling via the admin connection; `withTenant` still scopes every actual read/write
-through RLS. Failures (corrupt/encrypted/empty files, missing schema config) set
-`Document.status = FAILED` with a human-readable `failureReason`.
-
-If reading fails for another reason, for example because Ollama is not running, the document
-is also marked `FAILED`. It is not retried by itself yet.
+- **Several workers** can run side by side. The database hands each document to one worker.
+- **A crash or restart loses nothing.** A worker holds a document for 3 minutes and renews that
+  while it works. If it dies, another one starts the document again after that.
+- **Stopping** (`Ctrl+C`, or `SIGTERM` from a service manager) finishes the document in hand first.
+- **A temporary problem**, for example Ollama not running, is tried 3 times: at once, after 30
+  seconds and after 3 minutes. Then the document is marked as failed, with a reason. People can
+  press **Try again** in the inbox.
+- **A file that can never be read** (damaged, password protected, too many pages) fails at once.
 
 **Reprocessing replaces, not duplicates**: when `runExtractionPipeline` runs against a
 document that already has an `Extraction`, the new one is linked to the most recent prior
 one via `reprocessedFromId`, and any still-`PENDING` `ReviewItem` on the superseded
 extraction is marked `DONE` in the same transaction — a reviewer never edits a record
-that's no longer canonical. To reprocess by hand: reset the `Document.status` to
-`UPLOADED` and rerun the worker; `Extraction` history for the document is kept (not
+that's no longer canonical. To reprocess by hand: set the `Document.status` to
+`UPLOADED`, and the worker picks it up; `Extraction` history for the document is kept (not
 deleted), queryable via `reprocessedFromId` / `reprocessedBy`.
 
 **Upload limits:** 20 MB, 20 pages, 40 megapixels per image, 200 files per company in 10
@@ -153,7 +162,7 @@ Then give the app its access back. It has none until you do:
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f packages/db/scripts/create-roles.sql
 ```
 
-On a new server, also set the two role passwords, as in the setup steps above.
+On a new server, also set the three role passwords, as in the setup steps above.
 
 `pg_dump` must not be older than the server. If it is, the backup stops with "server version
 mismatch"; set `PG_BIN_DIR` to the matching version (see `.env.example`).
@@ -167,7 +176,7 @@ There is no automated/scheduled backup — this is a manual, on-demand script to
 ## Rotate keys
 
 - **`AUTH_SECRET`**: replace it and restart. Everyone has to sign in again.
-- **Database credentials** (`dep_app`, `dep_auth`, and the admin role used for
+- **Database credentials** (`dep_app`, `dep_auth`, `dep_worker`, and the admin role used for
   `DATABASE_URL`): `psql "$DATABASE_URL" -c '\password <role>'`, then update the matching
   env var and restart. Nothing
   in this repo persists these to a file (CLAUDE.md: never write `.env*`/`secrets/`) — they
@@ -214,7 +223,7 @@ psql "$DATABASE_URL" -c "select t.name, s.month, s.documents, s.cost_usd from ai
 ```
 
 **Raise the limit for one company** (US dollars per month). Its paused invoices are read within
-seconds:
+a minute:
 
 ```bash
 psql "$DATABASE_URL" -c "update tenants set ai_monthly_limit_usd = 20 where id = '<company id>'"

@@ -38,12 +38,14 @@ export const POST = authedRoute(async ({ req, session }) => {
   const sniffed = sniffFile(bytes);
   if (!sniffed.ok) throw new ApiError(bytes.length > MAX_FILE_BYTES ? 413 : 415, sniffed.reason);
 
-  const { id } = await createDocument({
+  const result = await createDocument({
     tenantId: session.tenantId,
     uploadedBy: session.email,
     fileName: cleanFileName(file.name),
     bytes,
     file: sniffed,
+    allowDuplicate: form?.get("allowDuplicate") === "yes",
   });
-  return NextResponse.json({ documentId: id }, { status: 201 });
+  if (!result.ok) throw new ApiError(409, "This file was already added.", { duplicateOf: result.duplicateOf });
+  return NextResponse.json({ documentId: result.id }, { status: 201 });
 });

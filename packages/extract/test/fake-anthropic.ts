@@ -15,6 +15,7 @@ export interface FakeReply {
   /** The model's answer: a value, or exact text. */
   json?: unknown;
   text?: string;
+  delayMs?: number;
   input?: number;
   output?: number;
 }
@@ -30,8 +31,12 @@ export async function fakeAnthropic(answer: (request: SeenRequest, callNumber: n
       seen.push(request);
       const reply = answer(request, seen.length);
       const status = reply.status ?? 200;
-      res.writeHead(status, { "content-type": "application/json", ...reply.headers });
-      res.end(
+      const send = (body: string) =>
+        setTimeout(() => {
+          res.writeHead(status, { "content-type": "application/json", ...reply.headers });
+          res.end(body);
+        }, reply.delayMs ?? 0);
+      send(
         JSON.stringify(
           status >= 400
             ? { type: "error", error: { type: "api_error", message: "SECRET detail from the service" } }

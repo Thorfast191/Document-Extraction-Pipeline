@@ -12,6 +12,7 @@ import {
   filesOf,
   makeCompany,
   noParams,
+  PASSWORD,
   pngBytes,
   removeCompany,
   request,
@@ -49,7 +50,7 @@ interface Attack {
   json?: (t: Target) => unknown;
   form?: (t: Target) => FormData;
   /** Collection routes cannot return 404: they succeed, but only inside the attacker's own company. */
-  expect: 404 | "own-company-only";
+  expect: 404 | 400 | "own-company-only";
 }
 
 const byDocument = (t: Target) => ({ documentId: t.document.documentId });
@@ -61,6 +62,7 @@ const PROTECTED: Attack[] = [
     form: (t) => {
       const form = new FormData();
       form.set("tenantId", t.tenantId);
+      form.set("allowDuplicate", "yes");
       form.set("file", new File([new Uint8Array(pngBytes())], "attack.png"));
       return form;
     },
@@ -76,6 +78,16 @@ const PROTECTED: Attack[] = [
   },
   { route: "POST documents/[documentId]/approve", params: byDocument, json: () => ({ acknowledgeIssues: true }), expect: 404 },
   { route: "POST documents/[documentId]/reopen", params: (t) => ({ documentId: t.approved.documentId }), expect: 404 },
+  { route: "POST documents/[documentId]/retry", params: byDocument, expect: 404 },
+  { route: "PATCH account", ownerOnly: true, json: (t) => ({ tenantId: t.tenantId, companyName: "Company A" }), expect: "own-company-only" },
+  { route: "POST account/export", ownerOnly: true, json: (t) => ({ tenantId: t.tenantId }), expect: "own-company-only" },
+  {
+    // The right name and password for company B, sent by the owner of company A.
+    route: "POST account/delete",
+    ownerOnly: true,
+    json: (t) => ({ tenantId: t.tenantId, companyName: "SECRET-B Company", password: PASSWORD }),
+    expect: 400,
+  },
   { route: "GET documents/[documentId]/file", params: byDocument, expect: 404 },
   { route: "GET pages/[pageId]/image", params: (t) => ({ pageId: t.document.pageId }), expect: 404 },
   {
@@ -193,7 +205,7 @@ describe("attacks", () => {
     const sources = [...filesUnder(path.join(WEB, "app"), /\.tsx?$/), ...filesUnder(path.join(WEB, "lib"), /\.tsx?$/)];
     for (const file of sources.filter((f) => !f.includes(".test."))) {
       const text = readFileSync(file, "utf8");
-      if (!file.endsWith("lib/company.ts")) expect(text, file).not.toMatch(/@dep\/db\/admin/);
+      if (!file.endsWith("lib/company.ts")) expect(text, file).not.toMatch(/@dep\/db\/(admin|worker)/);
       if (file.includes("/app/")) expect(text, file).not.toMatch(/lib\/company"/);
     }
   });
@@ -221,7 +233,7 @@ describe("attacks", () => {
     for (const attacker of attack.ownerOnly ? [a.owner] : [a.owner, a.reviewer]) {
       const res = await call(attack, targetB, { cookie: attacker.cookie });
       const body = await res.text();
-      if (attack.expect === 404) expect(res.status, body).toBe(404);
+      if (attack.expect !== "own-company-only") expect(res.status, body).toBe(attack.expect);
       else expect(res.status, body).toBeLessThan(300);
       expect(body).not.toContain("SECRET-B");
       expect(body).not.toContain(b.tenantId);

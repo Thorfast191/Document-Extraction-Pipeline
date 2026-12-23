@@ -5,10 +5,11 @@ export * from "@prisma/client";
 
 export type TenantScopedClient = Prisma.TransactionClient;
 
-type Slot = "app" | "auth";
-const ENV_NAME: Record<Slot, "APP_DATABASE_URL" | "AUTH_DATABASE_URL"> = {
+type Slot = "app" | "auth" | "worker";
+const ENV_NAME: Record<Slot, "APP_DATABASE_URL" | "AUTH_DATABASE_URL" | "WORKER_DATABASE_URL"> = {
   app: "APP_DATABASE_URL",
   auth: "AUTH_DATABASE_URL",
+  worker: "WORKER_DATABASE_URL",
 };
 
 // Kept on globalThis so Next.js hot reloads reuse connections instead of leaking them.
@@ -34,9 +35,19 @@ function verified(slot: Slot): Promise<void> {
   }));
 }
 
-/** Throws unless both restricted connections are present and safe. Called at startup. */
-export async function assertSafeDatabaseConfig(): Promise<void> {
-  await Promise.all([verified("app"), verified("auth")]);
+/** Throws unless the restricted connections this program uses are present and safe. Called at startup. */
+export async function assertSafeDatabaseConfig(program: "web" | "worker" = "web"): Promise<void> {
+  await Promise.all([verified("app"), verified(program === "web" ? "auth" : "worker")]);
+}
+
+/** For worker.ts only: the login that can hand out documents of every company, and nothing else. */
+export async function workerDb(): Promise<PrismaClient> {
+  await verified("worker");
+  return client("worker");
+}
+
+export async function disconnectAll(): Promise<void> {
+  await Promise.all(Object.values(store.__depClients ?? {}).map((c) => c.$disconnect()));
 }
 
 /**

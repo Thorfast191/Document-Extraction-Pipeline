@@ -16,7 +16,8 @@
     "db:backup": "pnpm --filter @dep/db run backup",
     "db:restore": "pnpm --filter @dep/db run restore",
     "worker": "pnpm --filter web run worker",
-    "company:create": "pnpm --filter web run company:create"
+    "company:create": "pnpm --filter web run company:create",
+    "e2e": "pnpm --filter web run e2e"
   },
   "devDependencies": {
     "typescript": "^5.6.3",

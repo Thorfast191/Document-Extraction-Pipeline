@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { callApi } from "../_ui/api";
 
@@ -8,6 +9,8 @@ interface Upload {
   name: string;
   state: "waiting" | "sending" | "done" | "failed";
   error?: string;
+  /** Set when this exact file is already in the account. */
+  duplicate?: { file: File; of: { id: string; fileName: string } };
 }
 
 /** Sent one after another, so a slow connection finishes files instead of failing all of them. */
@@ -21,7 +24,7 @@ export function UploadArea({ onUploaded }: { onUploaded: () => Promise<void> }) 
   const update = (id: number, change: Partial<Upload>) =>
     setUploads((all) => all.map((u) => (u.id === id ? { ...u, ...change } : u)));
 
-  function add(files: File[]) {
+  function add(files: File[], allowDuplicate = false) {
     const added = files.map((file) => ({ file, id: nextId.current++ }));
     setUploads((all) => [
       ...all.filter((u) => u.state !== "done"),
@@ -32,11 +35,19 @@ export function UploadArea({ onUploaded }: { onUploaded: () => Promise<void> }) 
         update(id, { state: "sending" });
         const form = new FormData();
         form.set("file", file);
+        if (allowDuplicate) form.set("allowDuplicate", "yes");
         const result = await callApi("/api/documents", "POST", form);
-        update(id, result.ok ? { state: "done" } : { state: "failed", error: result.error });
+        const of = result.ok ? undefined : (result.details.duplicateOf as { id: string; fileName: string } | undefined);
+        update(id, result.ok ? { state: "done" } : { state: "failed", error: result.error, duplicate: of && { file, of } });
         if (result.ok) await onUploaded();
       });
     }
+  }
+
+  function addAnyway({ id, duplicate }: Upload) {
+    if (!duplicate) return;
+    setUploads((all) => all.filter((u) => u.id !== id));
+    add([duplicate.file], true);
   }
 
   const done = uploads.filter((u) => u.state === "done").length;
@@ -82,6 +93,15 @@ export function UploadArea({ onUploaded }: { onUploaded: () => Promise<void> }) 
           {failed.map((u) => (
             <li key={u.id}>
               <strong>{u.name}</strong>: {u.error}
+              {u.duplicate && (
+                <>
+                  {" "}
+                  <Link href={`/documents/${u.duplicate.of.id}`}>See {u.duplicate.of.fileName}</Link>{" "}
+                  <button type="button" className="button" onClick={() => addAnyway(u)}>
+                    Add it again anyway
+                  </button>
+                </>
+              )}
             </li>
           ))}
         </ul>

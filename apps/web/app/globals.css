@@ -490,14 +490,38 @@ th {
   overflow-x: auto;
 }
 
+.lines {
+  width: 100%;
+}
+
 .lines td,
 .lines th {
-  min-width: 96px;
+  min-width: 76px;
   padding: 2px;
 }
 
 .lines td:first-child {
-  min-width: 200px;
+  min-width: 140px;
+}
+
+.lines input {
+  padding-inline: 8px;
+}
+
+.tick {
+  width: 40px;
+}
+
+.tick input {
+  width: 20px;
+  height: 20px;
+}
+
+.chosen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
 }
 
 .actions {
@@ -560,6 +584,29 @@ th {
 
   .toolbar input[type="search"] {
     max-width: none;
+  }
+
+  /* The description gets its own row, so the amounts fit next to each other. */
+  .lines,
+  .lines thead,
+  .lines tbody {
+    display: block;
+  }
+
+  .lines tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    margin-bottom: 8px;
+  }
+
+  .lines td,
+  .lines th {
+    min-width: 0;
+  }
+
+  .lines td:first-child,
+  .lines th:first-child {
+    grid-column: 1 / -1;
   }
 
   .list thead {

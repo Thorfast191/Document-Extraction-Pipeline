@@ -127,7 +127,25 @@ export function Review({ initial, neighbours }: { initial: DocumentDetail; neigh
               {doc.status === "PAUSED" ? doc.failureReason : "This invoice is being read. This page updates by itself."}
             </p>
           )}
-          {group === "failed" && <p className="notice notice-bad">{doc.failureReason ?? "This file could not be read."}</p>}
+          {group === "failed" && (
+            <div className="notice notice-bad">
+              <p>{doc.failureReason ?? "This file could not be read."}</p>
+              <button
+                type="button"
+                className="button"
+                disabled={busy}
+                onClick={() =>
+                  act(async () => {
+                    const result = await callApi(`${path}/retry`, "POST");
+                    if (!result.ok) setMessage({ good: false, text: result.error });
+                    await reload();
+                  })
+                }
+              >
+                Try again
+              </button>
+            </div>
+          )}
           {group === "approved" && (
             <p className="notice notice-good">
               {doc.approvedBy ? `Approved by ${doc.approvedBy}.` : "Approved automatically: every check passed."}
@@ -140,6 +158,20 @@ export function Review({ initial, neighbours }: { initial: DocumentDetail; neigh
               <ul>
                 {doc.issues.map((issue) => (
                   <li key={issue.rule}>{issueText(issue.rule, doc.fields)}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {doc.duplicates.length > 0 && editable && (
+            <div className="notice notice-warn">
+              <strong>This may be a duplicate</strong>
+              <ul>
+                {doc.duplicates.map((d) => (
+                  <li key={d.id}>
+                    <Link href={`/documents/${d.id}`}>{d.fileName}</Link>{" "}
+                    {d.reason === "SAME_FILE" ? "is the same file." : "has the same vendor and invoice number."}
+                  </li>
                 ))}
               </ul>
             </div>
@@ -201,7 +233,11 @@ export function Review({ initial, neighbours }: { initial: DocumentDetail; neigh
           {editable && (
             <div className="actions">
               {confirmIssues && (
-                <p className="notice notice-warn">Some checks still fail. Approve only if the values match the document.</p>
+                <p className="notice notice-warn">
+                  {doc.duplicates.length > 0
+                    ? "This invoice may already be in your account. Approve only if it is a different one and the values match the document."
+                    : "Some checks still fail. Approve only if the values match the document."}
+                </p>
               )}
               <button type="button" className="button button-main" disabled={busy} onClick={approve}>
                 {confirmIssues ? "Approve anyway" : "Approve"}

@@ -7,6 +7,7 @@ import { createCanvas } from "@napi-rs/canvas";
 import { NextRequest } from "next/server";
 import { authDb, type MemberRole } from "@dep/db";
 import { adminPrisma } from "@dep/db/admin";
+import type { Claim } from "@dep/db/worker";
 import { putFile, documentKey } from "@dep/storage";
 import { POST as signInRoute } from "../app/api/auth/sign-in/route";
 import { createCompany } from "../lib/company";
@@ -179,6 +180,28 @@ export async function seedDocument(
     vendorId: ids.vendor_name ?? "",
     lineValueId: ids["line.description"] ?? "",
   };
+}
+
+/** Takes one specific document the way claimDocument does, without touching other tests' documents. */
+export async function claimFor(id: string, attempts = 1): Promise<Claim> {
+  const token = randomUUID();
+  const { tenantId } = await adminPrisma.document.update({
+    where: { id },
+    data: { claimToken: token, claimedUntil: new Date(Date.now() + 60_000), attempts },
+  });
+  return { id, tenantId, attempts, token };
+}
+
+/** Stores a file and its row as the upload route does. */
+export async function uploadFor(tenantId: string, bytes: Buffer, uploadedAt = new Date()): Promise<string> {
+  const type = await adminPrisma.documentType.findUniqueOrThrow({ where: { key: "invoice" } });
+  const id = randomUUID();
+  const storageUri = `${documentKey(tenantId, id)}/original.pdf`;
+  await putFile(storageUri, bytes);
+  await adminPrisma.document.create({
+    data: { id, tenantId, documentTypeId: type.id, originalFilename: "x.pdf", storageUri, mimeType: "application/pdf", uploadedAt },
+  });
+  return id;
 }
 
 /** Everything stored about a company, in rows and in files. Used to prove that an attack changed nothing. */

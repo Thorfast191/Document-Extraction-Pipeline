@@ -1,7 +1,7 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { withTenant, type DocumentStatus, type Prisma, type TenantScopedClient } from "@dep/db";
-import { recordAudit } from "@dep/review";
+import { findDuplicates, recordAudit, type Duplicate } from "@dep/review";
 import { deleteKey, documentKey, putFile, storageKey, StoragePathError } from "@dep/storage";
 import { STATUS_GROUPS, statusesIn, type StatusGroup } from "./display";
 import type { SniffedFile } from "./upload";
@@ -15,8 +15,17 @@ export async function createDocument(input: {
   fileName: string;
   bytes: Buffer;
   file: Extract<SniffedFile, { ok: true }>;
-}): Promise<{ id: string }> {
+  /** The person was told that this exact file is already here, and wants it anyway. */
+  allowDuplicate: boolean;
+}): Promise<{ ok: true; id: string } | { ok: false; duplicateOf: { id: string; fileName: string } }> {
   const { tenantId, uploadedBy, fileName, bytes, file } = input;
+  const contentHash = createHash("sha256").update(bytes).digest("hex");
+  const earlier = await withTenant(tenantId, (tx) =>
+    tx.document.findFirst({ where: { contentHash, status: { not: "FAILED" } }, orderBy: { uploadedAt: "asc" } }),
+  );
+  if (earlier && !input.allowDuplicate) {
+    return { ok: false, duplicateOf: { id: earlier.id, fileName: earlier.originalFilename } };
+  }
   const id = randomUUID();
   const key = path.join(documentKey(tenantId, id), `original.${file.extension}`);
   await putFile(key, bytes);
@@ -33,15 +42,40 @@ export async function createDocument(input: {
           mimeType: file.mimeType,
           sizeBytes: bytes.length,
           uploadedBy,
+          contentHash,
         },
       });
-      await recordAudit(tx, { tenantId, action: "document.uploaded", actor: uploadedBy, documentId: id });
+      await recordAudit(tx, {
+        tenantId,
+        action: "document.uploaded",
+        actor: uploadedBy,
+        documentId: id,
+        ...(earlier ? { detail: { duplicateAllowed: earlier.id } } : {}),
+      });
     });
   } catch (err) {
     await deleteKey(documentKey(tenantId, id));
     throw err;
   }
-  return { id };
+  return { ok: true, id };
+}
+
+/** Puts a file that could not be read back in line, with a fresh set of tries. */
+export async function retryDocument(input: {
+  tenantId: string;
+  documentId: string;
+  retriedBy: string;
+}): Promise<"OK" | "NOT_FOUND" | "NOT_FAILED"> {
+  const { tenantId, documentId, retriedBy } = input;
+  return withTenant(tenantId, async (tx) => {
+    const { count } = await tx.document.updateMany({
+      where: { id: documentId, status: "FAILED" },
+      data: { status: "UPLOADED", failureReason: null, attempts: 0, nextAttemptAt: null, claimToken: null, claimedUntil: null },
+    });
+    if (count === 0) return (await tx.document.count({ where: { id: documentId } })) === 0 ? "NOT_FOUND" : "NOT_FAILED";
+    await recordAudit(tx, { tenantId, action: "document.retried", actor: retriedBy, documentId });
+    return "OK";
+  });
 }
 
 export interface DocumentRow {
@@ -188,6 +222,8 @@ export interface DocumentDetail {
   fields: ValueDetail[];
   lineItems: Array<{ id: string; values: ValueDetail[] }>;
   issues: Array<{ rule: string; severity: string; message: string | null; fieldKeys: string[] }>;
+  /** Other invoices that look like the same one. */
+  duplicates: Duplicate[];
 }
 
 function boxOf(v: { bboxX: number | null; bboxY: number | null; bboxWidth: number | null; bboxHeight: number | null }): Box | null {
@@ -274,6 +310,7 @@ export async function getDocumentDetail(tenantId: string, documentId: string): P
         message: v.message,
         fieldKeys: v.relatedFieldIds,
       })),
+      duplicates: await findDuplicates(tx, documentId),
     };
   });
 }
@@ -325,6 +362,8 @@ export async function deleteDocumentRows(tx: TenantScopedClient, documentIds: st
 export async function deleteDocument(input: { tenantId: string; documentId: string; deletedBy: string }): Promise<boolean> {
   const { tenantId, documentId, deletedBy } = input;
   return withTenant(tenantId, async (tx) => {
+    // Holds off a worker that is reading this document, so it cannot add rows between the steps below.
+    await tx.$queryRaw`SELECT id FROM documents WHERE id = ${documentId} FOR UPDATE`;
     const document = await tx.document.findUnique({ where: { id: documentId }, include: { pages: true } });
     if (!document) return false;
     await deleteKey(documentKey(tenantId, documentId));

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { groupLabel, STATUS_GROUPS, statusGroup, type StatusGroup } from "../../lib/display";
 import type { DocumentList } from "../../lib/documents";
 import { callApi } from "../_ui/api";
+import { downloadExport } from "../_ui/download";
 import { StatusBadge } from "../_ui/status-badge";
 import { UploadArea } from "./upload-area";
 
@@ -14,6 +15,9 @@ export function Inbox({ initial }: { initial: DocumentList }) {
   const [group, setGroup] = useState<StatusGroup | null>(null);
   const [page, setPage] = useState(1);
   const [problem, setProblem] = useState<string | null>(null);
+  /** Approved invoices ticked for export. Kept while moving between pages and filters. */
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const [busy, setBusy] = useState(false);
   const latest = useRef(0);
 
   const load = useCallback(async () => {
@@ -35,6 +39,29 @@ export function Inbox({ initial }: { initial: DocumentList }) {
       clearInterval(timer);
     };
   }, [load, reading]);
+
+  const approvedHere = list.rows.filter((row) => statusGroup(row.status) === "approved").map((row) => row.id);
+  const allChosen = approvedHere.length > 0 && approvedHere.every((id) => chosen.has(id));
+  const choose = (ids: string[], on: boolean) =>
+    setChosen((before) => {
+      const next = new Set(before);
+      for (const id of ids) if (on) next.add(id); else next.delete(id);
+      return next;
+    });
+
+  async function retry(id: string) {
+    const result = await callApi(`/api/documents/${id}/retry`, "POST");
+    await load();
+    if (!result.ok) setProblem(result.error);
+  }
+
+  async function download(format: "CSV" | "JSON") {
+    setBusy(true);
+    const error = await downloadExport([...chosen], format);
+    setProblem(error);
+    if (!error) setChosen(new Set());
+    setBusy(false);
+  }
 
   const total = Object.values(list.counts).reduce((a, b) => a + b, 0);
   const filtered = query !== "" || group !== null;
@@ -78,6 +105,21 @@ export function Inbox({ initial }: { initial: DocumentList }) {
         </p>
       )}
 
+      {chosen.size > 0 && (
+        <div className="notice chosen" role="status">
+          <span>{chosen.size === 1 ? "1 invoice selected" : `${chosen.size} invoices selected`}</span>
+          <button type="button" className="button button-main" disabled={busy} onClick={() => download("CSV")}>
+            Download CSV
+          </button>
+          <button type="button" className="button" disabled={busy} onClick={() => download("JSON")}>
+            Download JSON
+          </button>
+          <button type="button" className="button" onClick={() => setChosen(new Set())}>
+            Clear
+          </button>
+        </div>
+      )}
+
       {list.rows.length === 0 ? (
         <p className="empty">
           {filtered ? "No invoices match. Try another search or filter." : "No invoices yet. Add your first one above."}
@@ -86,6 +128,16 @@ export function Inbox({ initial }: { initial: DocumentList }) {
         <table className="list">
           <thead>
             <tr>
+              <th scope="col" className="tick">
+                {approvedHere.length > 0 && (
+                  <input
+                    type="checkbox"
+                    aria-label="Select all approved invoices on this page"
+                    checked={allChosen}
+                    onChange={(e) => choose(approvedHere, e.target.checked)}
+                  />
+                )}
+              </th>
               <th scope="col">Invoice</th>
               <th scope="col">Number</th>
               <th scope="col" className="amount">
@@ -98,10 +150,27 @@ export function Inbox({ initial }: { initial: DocumentList }) {
           <tbody>
             {list.rows.map((row) => (
               <tr key={row.id}>
+                <td className="tick">
+                  {statusGroup(row.status) === "approved" && (
+                    <input
+                      type="checkbox"
+                      aria-label={`Select ${row.vendor ?? row.fileName}`}
+                      checked={chosen.has(row.id)}
+                      onChange={(e) => choose([row.id], e.target.checked)}
+                    />
+                  )}
+                </td>
                 <td>
                   <Link href={`/documents/${row.id}`}>{row.vendor ?? row.fileName}</Link>
                   {row.vendor && <span className="sub">{row.fileName}</span>}
-                  {statusGroup(row.status) === "failed" && <span className="sub bad">{row.failureReason}</span>}
+                  {statusGroup(row.status) === "failed" && (
+                    <>
+                      <span className="sub bad">{row.failureReason}</span>
+                      <button type="button" className="button" aria-label={`Try ${row.fileName} again`} onClick={() => retry(row.id)}>
+                        Try again
+                      </button>
+                    </>
+                  )}
                   {row.status === "PAUSED" && <span className="sub">{row.failureReason}</span>}
                 </td>
                 <td data-label="Number">{row.invoiceNumber ?? "–"}</td>

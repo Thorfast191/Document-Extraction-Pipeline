@@ -67,7 +67,7 @@ export type ReviewFailure =
   | { ok: false; kind: "NOT_FOUND" }
   /** Only documents waiting for review can be changed. Approved ones must be reopened first. */
   | { ok: false; kind: "NOT_IN_REVIEW" }
-  /** Checks are failing and the reviewer has not confirmed they looked at them. */
+  /** Checks are failing, or it looks like a duplicate, and the reviewer has not confirmed they looked. */
   | { ok: false; kind: "HAS_ISSUES"; issues: ValidationResult[] };
 
 const NOT_FOUND: ReviewFailure = { ok: false, kind: "NOT_FOUND" };
@@ -83,6 +83,44 @@ export async function recordAudit(
   event: { tenantId: string; action: string; actor: string; documentId?: string; detail?: Prisma.InputJsonValue },
 ): Promise<void> {
   await tx.auditEvent.create({ data: event });
+}
+
+export interface Duplicate {
+  id: string;
+  fileName: string;
+  reason: "SAME_FILE" | "SAME_NUMBER";
+}
+
+/**
+ * Other invoices of this company that look like the same one: the identical
+ * file, or the same vendor with the same invoice number. Upper and lower case
+ * and spaces at the ends do not matter. It is a warning, never a block: some
+ * vendors do reuse numbers.
+ */
+export async function findDuplicates(tx: TenantScopedClient, documentId: string): Promise<Duplicate[]> {
+  const rows = await tx.$queryRaw<Array<{ id: string; file_name: string; same_file: boolean }>>`
+    WITH current AS (
+      SELECT d.id, d.content_hash, d.original_filename, d.uploaded_at, v.vendor, v.number
+      FROM documents d
+      LEFT JOIN LATERAL (
+        SELECT e.id FROM extractions e WHERE e.document_id = d.id ORDER BY e.created_at DESC LIMIT 1
+      ) latest ON true
+      LEFT JOIN LATERAL (
+        SELECT max(lower(trim(ef.value))) FILTER (WHERE f.key = 'vendor_name') AS vendor,
+               max(lower(trim(ef.value))) FILTER (WHERE f.key = 'invoice_number') AS number
+        FROM extraction_fields ef JOIN fields f ON f.id = ef.field_id
+        WHERE ef.extraction_id = latest.id
+      ) v ON true
+      WHERE d.status <> 'FAILED'
+    )
+    SELECT o.id, o.original_filename AS file_name, COALESCE(o.content_hash = me.content_hash, false) AS same_file
+    FROM current me JOIN current o ON o.id <> me.id
+    WHERE me.id = ${documentId}
+      AND (o.content_hash = me.content_hash
+        OR (me.vendor <> '' AND me.number <> '' AND o.vendor = me.vendor AND o.number = me.number))
+    ORDER BY o.uploaded_at DESC
+    LIMIT 5`;
+  return rows.map((r) => ({ id: r.id, fileName: r.file_name, reason: r.same_file ? "SAME_FILE" : "SAME_NUMBER" }));
 }
 
 /** The newest extraction is the only one that counts; older ones are history. */
@@ -206,7 +244,10 @@ export async function approveDocument(input: {
     if (current.document.status !== "NEEDS_REVIEW") return NOT_IN_REVIEW;
 
     const issues = (await revalidate(tx, input.tenantId, current)).filter((v) => v.status === "FAIL");
-    if (issues.length > 0 && !input.acknowledgeIssues) return { ok: false, kind: "HAS_ISSUES", issues };
+    const duplicates = await findDuplicates(tx, input.documentId);
+    if ((issues.length > 0 || duplicates.length > 0) && !input.acknowledgeIssues) {
+      return { ok: false, kind: "HAS_ISSUES", issues };
+    }
 
     await tx.extraction.update({ where: { id: current.extraction.id }, data: { status: "APPROVED" } });
     await tx.document.update({
@@ -222,7 +263,7 @@ export async function approveDocument(input: {
       action: "document.approved",
       actor: input.approvedBy,
       documentId: input.documentId,
-      detail: { acknowledgedIssues: issues.map((i) => i.ruleKey) },
+      detail: { acknowledgedIssues: issues.map((i) => i.ruleKey), duplicatesAllowed: duplicates.map((d) => d.id) },
     });
     return { ok: true };
   });

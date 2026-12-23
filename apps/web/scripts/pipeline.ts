@@ -13,7 +13,7 @@ import {
 } from "@dep/extract";
 import { getActiveSchemaVersion, type ResolvedField } from "@dep/schema";
 import { validateExtraction, type ValidatableDocumentType, type ValidationResult } from "@dep/validate";
-import { enqueueForReview } from "@dep/review";
+import { enqueueForReview, findDuplicates } from "@dep/review";
 import { documentKey, storageKey, storagePath } from "@dep/storage";
 import { countAiDocument, recordAiCost } from "../lib/ai-budget";
 import { maySendToModel } from "./hosted-ai";
@@ -52,6 +52,13 @@ const FAILURE_TEXT: Record<ParseFailureKind | "NO_SCHEMA" | "NOT_APPROVED", stri
 const NEVER_WRONG_AUTO_APPROVE_MIN = 0.95;
 const DOCUMENT_AVERAGE_AUTO_APPROVE_MIN = 0.9;
 
+export class ClaimLostError extends Error {
+  constructor() {
+    super("Another worker has taken over this document.");
+    this.name = "ClaimLostError";
+  }
+}
+
 interface ModelCall {
   purpose: string;
   call: LlmCallResult;
@@ -85,7 +92,7 @@ export type PipelineOutcome =
  *   a second independent extraction pass and a real eval_labels-derived
  *   prior aren't wired up yet.
  */
-export async function runExtractionPipeline(tenantId: string, documentId: string): Promise<PipelineOutcome> {
+export async function runExtractionPipeline(tenantId: string, documentId: string, claimToken?: string): Promise<PipelineOutcome> {
   const document = await withTenant(tenantId, (tx) =>
     tx.document.findUniqueOrThrow({ where: { id: documentId }, include: { documentType: true } }),
   );
@@ -178,7 +185,13 @@ export async function runExtractionPipeline(tenantId: string, documentId: string
   const documentAutoApproves =
     process.env.AUTO_APPROVE === "on" && !anyGlobalValidationFailed && neverWrongFieldsAllClearStrictBar && averageConfidence >= DOCUMENT_AVERAGE_AUTO_APPROVE_MIN;
 
-  const extractionId = await withTenant(tenantId, async (tx) => {
+  const { extractionId, approved } = await withTenant(tenantId, async (tx) => {
+    // A worker that was frozen past its claim must not overwrite what another one saved since.
+    if (claimToken) {
+      const mine = await tx.document.updateMany({ where: { id: documentId, claimToken }, data: { status: "VALIDATING" } });
+      if (mine.count === 0) throw new ClaimLostError();
+    }
+
     // CLAUDE.md: "reprocessing must replace, not duplicate." Link the new
     // extraction to whatever was previously produced for this document (if
     // anything) via reprocessedFromId, and close out any still-pending
@@ -294,24 +307,26 @@ export async function runExtractionPipeline(tenantId: string, documentId: string
       });
     }
 
+    // A possible duplicate always goes to a person.
+    const approved = documentAutoApproves && (await findDuplicates(tx, documentId)).length === 0;
     await tx.extraction.update({
       where: { id: extraction.id },
-      data: { status: documentAutoApproves ? "AUTO_APPROVED" : "NEEDS_REVIEW" },
+      data: { status: approved ? "AUTO_APPROVED" : "NEEDS_REVIEW" },
     });
     await tx.document.update({
       where: { id: documentId },
-      data: { status: documentAutoApproves ? "APPROVED" : "NEEDS_REVIEW" },
+      data: { status: approved ? "APPROVED" : "NEEDS_REVIEW" },
     });
 
-    return extraction.id;
+    return { extractionId: extraction.id, approved };
   });
 
-  if (!documentAutoApproves) {
+  if (!approved) {
     const minConfidence = Math.min(1, ...fieldConfidence.values());
     await enqueueForReview({ tenantId, extractionId, priority: Math.round(minConfidence * 100) });
   }
 
-  return { ok: true, extractionId, extractionStatus: documentAutoApproves ? "AUTO_APPROVED" : "NEEDS_REVIEW" };
+  return { ok: true, extractionId, extractionStatus: approved ? "AUTO_APPROVED" : "NEEDS_REVIEW" };
 }
 
 async function extractHeaderFields(

@@ -1,8 +1,9 @@
 -- Creates the restricted roles the running app connects as. The admin role is
 -- only for migrations, backups and operator scripts.
 --
---   dep_app   APP_DATABASE_URL    customer data, always behind row-level security
---   dep_auth  AUTH_DATABASE_URL   logins, team membership, rate limits
+--   dep_app    APP_DATABASE_URL    customer data, always behind row-level security
+--   dep_auth   AUTH_DATABASE_URL   logins, team membership, rate limits
+--   dep_worker WORKER_DATABASE_URL  two functions that hand out work, and no table
 --
 -- Run as the admin role after `pnpm db:migrate`, and again after any migration
 -- that adds a table. Safe to run more than once. Sets no passwords: see
@@ -12,7 +13,7 @@ DO $$
 DECLARE
   r text;
 BEGIN
-  FOREACH r IN ARRAY ARRAY['dep_app', 'dep_auth'] LOOP
+  FOREACH r IN ARRAY ARRAY['dep_app', 'dep_auth', 'dep_worker'] LOOP
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = r) THEN
       EXECUTE format('CREATE ROLE %I LOGIN', r);
     END IF;
@@ -51,4 +52,9 @@ REVOKE DELETE ON ai_spending FROM dep_app;
 GRANT SELECT, INSERT, UPDATE, DELETE
   ON users, sessions, accounts, verifications, memberships, invitations, rate_limits
   TO dep_auth;
-GRANT SELECT, UPDATE ON tenants TO dep_auth;
+-- DELETE only works on a company whose invoices are already gone: foreign keys see to that.
+GRANT SELECT, UPDATE, DELETE ON tenants TO dep_auth;
+
+-- dep_worker: hands out documents to read, across companies. The reading itself runs as dep_app.
+REVOKE ALL ON FUNCTION worker_claim_document(TEXT, INTEGER), worker_ai_spending(TEXT, TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION worker_claim_document(TEXT, INTEGER), worker_ai_spending(TEXT, TEXT) TO dep_worker;

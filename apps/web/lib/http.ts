@@ -51,7 +51,7 @@ export function authedRoute<P extends Params = Params>(
     });
 }
 
-/** For the few routes that must work without a login. Listed in route-coverage.test.ts. */
+/** For the few routes that must work without a login. Listed in app/api/attacks.test.ts. */
 export function publicRoute(handler: (req: NextRequest) => Promise<Response>): RouteHandler<Params> {
   return (req) =>
     respond(req, async () => {

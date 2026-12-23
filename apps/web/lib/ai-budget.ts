@@ -1,4 +1,4 @@
-import { withTenant, type PrismaClient } from "@dep/db";
+import { withTenant } from "@dep/db";
 
 /**
  * Monthly spending limits for the hosted AI model, in US dollars and calendar
@@ -47,17 +47,13 @@ export async function countAiDocument(tenantId: string): Promise<void> {
 
 export type LimitReached = "BUSINESS" | "SYSTEM";
 
-/** `db` must see every company, because the system-wide limit adds them all up. */
-export async function limitReached(db: PrismaClient, tenantId: string, limits: AiLimits): Promise<LimitReached | null> {
-  const month = currentMonth();
-  const [everyone, own, tenant] = await Promise.all([
-    db.aiSpending.aggregate({ where: { month }, _sum: { costUsd: true } }),
-    db.aiSpending.findUnique({ where: { tenantId_month: { tenantId, month } } }),
-    db.tenant.findUnique({ where: { id: tenantId }, select: { aiMonthlyLimitUsd: true } }),
-  ]);
-  if (Number(own?.costUsd ?? 0) >= Number(tenant?.aiMonthlyLimitUsd ?? limits.perBusiness)) return "BUSINESS";
-  if (Number(everyone._sum.costUsd ?? 0) >= limits.total) return "SYSTEM";
-  return null;
+/** Which limit, if any, the given spending has reached. */
+export function limitReached(
+  spending: { ownUsd: number; ownLimitUsd: number | null; totalUsd: number },
+  limits: AiLimits,
+): LimitReached | null {
+  if (spending.ownUsd >= (spending.ownLimitUsd ?? limits.perBusiness)) return "BUSINESS";
+  return spending.totalUsd >= limits.total ? "SYSTEM" : null;
 }
 
 export const PAUSED_TEXT: Record<LimitReached, string> = {

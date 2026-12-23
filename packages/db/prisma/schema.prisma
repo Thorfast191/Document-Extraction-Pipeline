@@ -218,6 +218,14 @@ model Document {
   uploadedBy       String?        @map("uploaded_by")
   approvedBy       String?        @map("approved_by")
   approvedAt       DateTime?      @map("approved_at")
+  /// SHA-256 of the original file, to notice the same file uploaded twice.
+  contentHash      String?        @map("content_hash")
+  /// How often a worker started reading this file. Reset when a person asks for a retry.
+  attempts         Int            @default(0)
+  nextAttemptAt    DateTime?      @map("next_attempt_at")
+  /// The worker reading this file now. The claim runs out at claimedUntil unless renewed.
+  claimToken       String?        @map("claim_token")
+  claimedUntil     DateTime?      @map("claimed_until")
 
   tenant       Tenant       @relation(fields: [tenantId], references: [id])
   documentType DocumentType @relation(fields: [documentTypeId], references: [id])
@@ -229,6 +237,8 @@ model Document {
   /// The upload/review dashboard lists documents per tenant filtered by
   /// status and ordered by recency — this covers that query directly.
   @@index([tenantId, status, uploadedAt])
+  @@index([status, uploadedAt])
+  @@index([tenantId, contentHash])
   @@map("documents")
 }
 

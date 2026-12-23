@@ -14,6 +14,7 @@ pnpm dev              # Next.js dev server
 pnpm typecheck        # tsc --noEmit (must pass before any commit)
 pnpm lint
 pnpm test             # vitest
+pnpm e2e              # browser tests, after a build (docs/RUNBOOK.md)
 pnpm eval             # per-field accuracy against the labelled set
 pnpm db:migrate
 pnpm worker           # extraction job worker
@@ -75,6 +76,7 @@ hiding a 60% total-amount field is a failed product.
 - Every API route is wrapped in `authedRoute` and listed in `apps/web/app/api/attacks.test.ts`,
   which fails for a route that is missing. Every page calls `requirePageSession()`.
 - `@dep/db/admin` bypasses tenant isolation. Operator scripts and tests only, never the web app.
+- `@dep/db/worker` hands out documents of every company. The worker only, never the web app.
 - Never log invoice contents, field values or file names. Use `apps/web/lib/log.ts`.
 
 ## Conventions

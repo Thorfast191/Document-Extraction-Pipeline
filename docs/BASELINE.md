@@ -105,6 +105,12 @@ when the page only contains it inside another number, such as "2023".
 
 `pnpm lint` does nothing: no package defines a lint script.
 
+## Status after Phase 5 (2026-12-23)
+
+Fixed: 10. A temporary failure is tried 3 times, a crashed worker's document is picked up again,
+and a failed one has a "Try again" button. Also found and fixed: photos from phones that write
+the rotation tag in the less common byte order were read sideways.
+
 ## Fixed in Phase 1
 
 - Nothing created the `dep_app` role, so the runbook failed on a new database. Added

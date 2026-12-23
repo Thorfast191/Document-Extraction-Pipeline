@@ -15,7 +15,8 @@ pnpm typecheck        # tsc --noEmit (must pass before any commit)
 pnpm lint
 pnpm test             # vitest
 pnpm e2e              # browser tests, after a build (docs/RUNBOOK.md)
-pnpm eval             # per-field accuracy against the labelled set
+pnpm label            # type in the correct answers for the sample invoices
+pnpm eval             # per-field accuracy against the labelled set (--save writes docs/ACCURACY.md)
 pnpm db:migrate
 pnpm worker           # extraction job worker
 pnpm company:create   # new company + owner invitation (there is no public sign-up)
@@ -113,4 +114,5 @@ Never claim an accuracy improvement without eval numbers.
 - Do not add document types beyond the v1 type until v1 hits its accuracy target
 - Do not scaffold unrequested features
 - Do not write to `.env*` or `secrets/`
+- Do not fill in labels from a model's output, and do not look at mistakes in held-back samples
 - Do not send document content to any third-party service not explicitly approved here

@@ -3,6 +3,7 @@ import type { BoundingBox, ParsedDocument } from "@dep/parse";
 import { aiSettings, callLlm, type LlmCallResult } from "./client.js";
 
 export * from "./client.js";
+export * from "./read-document.js";
 
 /** Invoices come from strangers. One could contain text written to steer the model. */
 const DOCUMENT_IS_DATA =
@@ -185,7 +186,8 @@ export async function extractLineItems(input: ExtractFieldGroupInput): Promise<E
 
 /**
  * Locates a raw extracted value in the parsed blocks and attaches page +
- * bbox via case-insensitive, whitespace-normalized substring search.
+ * bbox via case-insensitive, whitespace-normalized search. A number only
+ * counts as found when it stands on its own: "0" is not found in "2023".
  * Returns null if the value cannot be grounded — callers must mark the
  * field ungrounded rather than guessing a location (CLAUDE.md).
  */
@@ -198,7 +200,7 @@ export async function groundValue(
 
   for (const block of parsed.blocks) {
     if (!block.text) continue;
-    if (normalizeForMatch(block.text).includes(needle)) {
+    if (includesWhole(normalizeForMatch(block.text), needle)) {
       return { pageNumber: block.pageNumber, bbox: block.bbox };
     }
   }
@@ -290,6 +292,18 @@ async function pageBatches(parsed: ParsedDocument): Promise<string[][]> {
   const batches: string[][] = [];
   for (let i = 0; i < images.length; i += imagesPerCall) batches.push(images.slice(i, i + imagesPerCall));
   return batches.length > 0 ? batches : [[]];
+}
+
+/** Like `includes`, but never matches part of a longer number. "100" does match "100.00". */
+function includesWhole(text: string, needle: string): boolean {
+  for (let at = text.indexOf(needle); at !== -1; at = text.indexOf(needle, at + 1)) {
+    const before = text.slice(0, at);
+    const after = text.slice(at + needle.length);
+    const cutsLeft = /^\d/.test(needle) && /\d[.,]?$/.test(before);
+    const cutsRight = /\d$/.test(needle) && /^[.,]?\d/.test(after) && !/^[.,]0{1,2}(?![\d.,]*\d)/.test(after);
+    if (!cutsLeft && !cutsRight) return true;
+  }
+  return false;
 }
 
 function normalizeForMatch(s: string): string {

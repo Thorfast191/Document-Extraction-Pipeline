@@ -15,6 +15,7 @@
   "dependencies": {
     "@anthropic-ai/sdk": "~1.23.0",
     "@dep/parse": "workspace:*",
+    "@dep/validate": "workspace:*",
     "@napi-rs/canvas": "^0.1.100"
   },
   "devDependencies": {

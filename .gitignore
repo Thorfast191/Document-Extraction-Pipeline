@@ -15,3 +15,4 @@ coverage/
 /backups/
 *.tsbuildinfo
 .e2e-output/
+/private-samples/

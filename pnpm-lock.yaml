@@ -126,6 +126,12 @@ importers:
       '@dep/parse':
         specifier: workspace:*
         version: link:../parse
+      '@dep/schema':
+        specifier: workspace:*
+        version: link:../schema
+      '@dep/validate':
+        specifier: workspace:*
+        version: link:../validate
     devDependencies:
       '@types/node':
         specifier: ^20.16.10
@@ -161,6 +167,9 @@ importers:
       '@dep/parse':
         specifier: workspace:*
         version: link:../parse
+      '@dep/validate':
+        specifier: workspace:*
+        version: link:../validate
       '@napi-rs/canvas':
         specifier: ^0.1.100
         version: 0.1.100

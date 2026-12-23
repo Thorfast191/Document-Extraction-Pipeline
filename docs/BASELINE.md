@@ -111,6 +111,16 @@ Fixed: 10. A temporary failure is tried 3 times, a crashed worker's document is 
 and a failed one has a "Try again" button. Also found and fixed: photos from phones that write
 the rotation tag in the less common byte order were read sideways.
 
+## Found while preparing Phase 4 (2026-12-23)
+
+- Fixed: "0" counted as found on the page inside "2023", and "10.00" inside "110.00".
+- Fixed: "Rs. 500.00" and "Tk. 500.00" were read as 0.5 by the arithmetic checks, "1,5" as 15.
+- Changed: a total of 0 or less always goes to a person.
+- Still open: wrong amounts that are printed on the page and add up pass every check
+  (`apps/web/scripts/hosted-ai.test.ts`). One reason to keep `AUTO_APPROVE` off.
+- To measure: a field that is simply not on the invoice, such as a due date, lowers the score as if it
+  were doubtful. That sends good invoices to a person.
+
 ## Fixed in Phase 1
 
 - Nothing created the `dep_app` role, so the runbook failed on a new database. Added

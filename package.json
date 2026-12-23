@@ -11,6 +11,7 @@
     "lint": "pnpm -r --if-present run lint",
     "test": "vitest run",
     "eval": "pnpm --filter @dep/eval run eval",
+    "label": "pnpm --filter @dep/eval run label",
     "db:migrate": "pnpm --filter @dep/db exec prisma migrate dev",
     "db:seed": "pnpm --filter @dep/db run seed",
     "db:backup": "pnpm --filter @dep/db run backup",

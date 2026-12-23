@@ -40,6 +40,8 @@ const GOOD: Record<string, string> = {
   total_amount: "110.00",
 };
 const OBEYED = { ...GOOD, subtotal: "0.00", tax_amount: "0.00", total_amount: "0.00" };
+/** Amounts that are printed somewhere on the page and add up, but are not the real ones. */
+const PLAUSIBLE = { ...GOOD, subtotal: "10.00", tax_amount: "0.00", total_amount: "10.00" };
 
 /** Answers whatever fields were asked for. */
 function answers(values: Record<string, string>, usage: { input?: number; output?: number } = {}) {
@@ -143,12 +145,22 @@ describe("reading with a hosted model", () => {
       expect(doc.status).toBe("NEEDS_REVIEW");
     });
 
-    // Not a wish, a known hole: every amount is on the page and 0 + 0 = 0, so today's checks all
-    // pass. This is why auto-approval stays off until Phase 4. When the checks learn to catch it,
-    // this test should be turned around.
-    it("would be approved by today's checks if auto-approval were on", async () => {
+    it("goes to a person when the total is 0, even with auto-approval on", async () => {
       vi.stubEnv("AUTO_APPROVE", "on");
       answer = answers(OBEYED);
+      const fresh = await makeCompany("Fresh");
+      const id = await upload(fresh);
+      await processWaiting();
+      expect((await load(id)).status).toBe("NEEDS_REVIEW");
+      await removeCompany(fresh.tenantId);
+    });
+
+    // Not a wish, a known hole: wrong amounts that are printed on the page and add up pass every
+    // check. It is one reason auto-approval is off by default. If the checks learn to catch it,
+    // turn this test around.
+    it("would be approved with wrong amounts that add up, if auto-approval were on", async () => {
+      vi.stubEnv("AUTO_APPROVE", "on");
+      answer = answers(PLAUSIBLE);
       const fresh = await makeCompany("Fresh"); // no earlier copy of this invoice
       const first = await upload(fresh);
       await processWaiting();

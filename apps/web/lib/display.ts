@@ -39,6 +39,8 @@ export function issueText(rule: string, fields: Labelled[]): string {
   switch (name) {
     case "never_wrong_present":
       return `${label} is missing.`;
+    case "total_above_zero":
+      return "The total is zero or less.";
     case "subtotal_plus_tax_equals_total":
       return "Subtotal plus tax does not equal the total.";
     case "line_items_sum_to_reference":

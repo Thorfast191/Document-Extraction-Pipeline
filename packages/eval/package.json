@@ -12,11 +12,13 @@
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "eval": "tsx src/cli.ts",
-    "label-template": "tsx src/generate-label-template.ts"
+    "label": "tsx src/label-cli.ts"
   },
   "dependencies": {
     "@dep/extract": "workspace:*",
-    "@dep/parse": "workspace:*"
+    "@dep/parse": "workspace:*",
+    "@dep/schema": "workspace:*",
+    "@dep/validate": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^20.16.10",

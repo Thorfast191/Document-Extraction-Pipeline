@@ -210,6 +210,18 @@ extraction already created keeps resolving to the version it was created against
 extraction jobs pick up the new version via `getActiveSchemaVersion`. There is no admin UI
 for this yet — it's a function call today.
 
+## Measure accuracy
+
+1. `pnpm label` opens a page on this computer where you type what each sample invoice says. It never
+   shows what the AI read. Answers go to `fixtures/labels.json`, or to `private-samples/labels.json`
+   for your own invoices, which git ignores.
+2. `pnpm eval` reads every finished sample with the same code the worker uses, and compares.
+   `pnpm eval --save` also writes `docs/ACCURACY.md`.
+
+The comparison rules are in `docs/COMPARISON-RULES.md`. Mistakes are listed in
+`packages/eval/.eval-output/mistakes.json`, except those in held-back samples: looking at them would
+spoil the test.
+
 ## Cost per document
 
 Every model call is saved as an `LlmCall` row (`purpose`, `model`, tokens, `duration_ms`,

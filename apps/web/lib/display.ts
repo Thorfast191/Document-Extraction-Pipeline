@@ -27,6 +27,36 @@ export function groupLabel(group: StatusGroup): string {
   return GROUPS[group].label;
 }
 
+const DAY = 86_400_000;
+
+/** "3 hours ago". Needs no time zone, so the server can write it. */
+export function ago(iso: string, now = Date.now()): string {
+  const ms = now - Date.parse(iso);
+  const times = (n: number, unit: string) => `${n} ${unit}${n === 1 ? "" : "s"} ago`;
+  if (ms < 60_000) return "just now";
+  if (ms < 3_600_000) return times(Math.floor(ms / 60_000), "minute");
+  if (ms < DAY) return times(Math.floor(ms / 3_600_000), "hour");
+  if (ms < 30 * DAY) return times(Math.floor(ms / DAY), "day");
+  return `on ${new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })}`;
+}
+
+/** "2026-12" becomes "December 2026". */
+export function monthName(month: string): string {
+  return new Date(`${month}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+}
+
+/** Never rounded up to 100%, so that figure always means every one. */
+export function partOf(part: number, whole: number): string {
+  if (whole === 0) return "–";
+  return `${part === whole ? 100 : Math.min(99, Math.round((part / whole) * 100))}%`;
+}
+
+/** Whole cents, but two digits that matter below a dollar: reading one invoice can cost $0.0021. */
+export function dollars(amount: number): string {
+  const digits = amount > 0 && amount < 1 ? { maximumSignificantDigits: 2 } : { minimumFractionDigits: 2 };
+  return amount.toLocaleString("en-US", { style: "currency", currency: "USD", ...digits });
+}
+
 interface Labelled {
   key: string;
   label: string;

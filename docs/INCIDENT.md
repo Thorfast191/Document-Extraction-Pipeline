@@ -37,6 +37,8 @@ Someone saw data of another company, a password or key got out, or a stranger wa
 
 ## 3. A runaway AI bill
 
+Fastest: on the admin page, set the limit of the company that causes it to 0. Its invoices then wait.
+
 The limits stop this by themselves: `AI_LIMIT_PER_BUSINESS_USD` for each company and
 `AI_LIMIT_TOTAL_USD` for all together. The monitor warns at 80%.
 

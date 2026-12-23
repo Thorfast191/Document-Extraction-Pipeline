@@ -66,6 +66,7 @@ deploy/ship.sh user@server staging               # deploy
 deploy/ship.sh user@server staging rollback      # back to the version before
 deploy/ship.sh user@server staging status        # what runs, and what is wrong
 deploy/ship.sh user@server staging company "Name" owner@example.com
+deploy/ship.sh user@server staging admin add you@example.com   # may open the admin pages; or: admin remove
 deploy/ship.sh user@server staging backup        # now, besides the daily one
 deploy/ship.sh user@server staging backups       # list them
 deploy/ship.sh user@server staging attack        # the attack tests, against the running site

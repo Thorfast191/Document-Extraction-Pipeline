@@ -172,3 +172,61 @@ test("the owner downloads everything, then deletes the account", async ({ page }
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("alert").first()).toBeVisible();
 });
+
+test("the dashboard shows what is waiting, and the admin page only opens for an admin", async ({ page }) => {
+  const company = `Dashboard ${randomUUID().slice(0, 8)}`;
+  const email = await join(page, company);
+  const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+  const menu = page.getByRole("navigation", { name: "Main" });
+
+  await menu.getByRole("link", { name: "Dashboard" }).click();
+  await expect(page.getByText("Nothing is waiting.")).toBeVisible();
+  await page.getByRole("link", { name: "Add invoices" }).click();
+  await choose(page, `${INVOICES}/AzureInterior.pdf`);
+  await expect(page.getByRole("link", { name: "Azure Interior" })).toBeVisible();
+
+  // From a number on the dashboard to the invoices it counts, and back to all of them.
+  await menu.getByRole("link", { name: "Dashboard" }).click();
+  await expect(page.getByText(`${email} added Azure Interior`)).toBeVisible();
+  await shot(page, "8-dashboard");
+  await page.getByRole("link", { name: "Needs review 1" }).click();
+  await expect(page.getByRole("button", { name: "Needs review 1" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("link", { name: "Azure Interior" })).toBeVisible();
+  await menu.getByRole("link", { name: "Invoices" }).click();
+  await expect(page.getByRole("button", { name: "All 1" })).toHaveAttribute("aria-pressed", "true");
+
+  // An owner is not an admin.
+  await expect(menu.getByRole("link", { name: "Admin" })).toHaveCount(0);
+  expect((await page.goto("/admin"))?.status()).toBe(404);
+  await expect(page.getByText("Add a company")).toHaveCount(0);
+
+  execFileSync("npx", ["--no-install", "tsx", "scripts/set-operator.ts", "add", email], { cwd: WEB });
+  await page.goto("/");
+  await menu.getByRole("link", { name: "Admin" }).click();
+  await expect(page.getByRole("heading", { name: "Admin" })).toBeVisible();
+  await expect(page.getByRole("link", { name: company })).toBeVisible();
+  await expect(page.getByText("Azure Interior")).toHaveCount(0);
+
+  const added = `Added ${randomUUID().slice(0, 8)}`;
+  await page.getByLabel("Company name").fill(added);
+  await page.getByLabel("Owner's email").fill(`e2e-${randomUUID()}@example.test`);
+  await page.getByRole("button", { name: "Add and invite the owner" }).click();
+  await expect(page.getByLabel("Invitation link")).toHaveValue(/\/invite#/);
+  await shot(page, "9-admin");
+  await page.getByRole("link", { name: added }).click();
+  await expect(page.getByText("has not joined yet")).toBeVisible();
+  await page.getByLabel("US dollars per month").fill("7.50");
+  await page.getByRole("button", { name: "Save limit" }).click();
+  await expect(page.getByText("Limit saved.")).toBeVisible();
+  await page.reload();
+  await expect(page.getByLabel("US dollars per month")).toHaveValue("7.5");
+  await shot(page, "10-admin-company");
+
+  await page.setViewportSize({ width: 375, height: 740 });
+  for (const [address, name] of [["/admin", "11-phone-admin"], ["/dashboard", "12-phone-dashboard"]] as const) {
+    await page.goto(address);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    expect(await fits(), address).toBe(true);
+    await shot(page, name);
+  }
+});

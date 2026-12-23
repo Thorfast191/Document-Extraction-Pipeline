@@ -130,6 +130,12 @@ the rotation tag in the less common byte order were read sideways.
 - Fixed: every deploy downloaded pnpm and Prisma's engine again, and left 4 GB of build cache behind.
 - `docs/SERVER.md` has the results of the deploy, rollback, backup and restore tests.
 
+## Dashboards, added on the owner's request (2026-12-23)
+
+- `/dashboard` for each company, `/admin` for the people who run the service (`docs/RUNBOOK.md`, "Accounts").
+- Not tried in Docker since: the website there now gets the two AI limits, and `inbox.sh` has an `admin` command.
+- Admins sign in with a password only. A second step, such as a code from a phone, does not exist yet.
+
 ## Fixed in Phase 1
 
 - Nothing created the `dep_app` role, so the runbook failed on a new database. Added

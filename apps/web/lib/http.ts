@@ -34,13 +34,15 @@ const ID = /^[a-z0-9-]{8,64}$/i;
  */
 export function authedRoute<P extends Params = Params>(
   handler: (input: { req: NextRequest; params: P; session: SessionContext }) => Promise<Response>,
-  options: { role?: "OWNER" } = {},
+  options: { role?: "OWNER"; operator?: true } = {},
 ): RouteHandler<P> {
   return (req, ctx) =>
     respond(req, async () => {
       assertSameOrigin(req);
       const session = await getSession(req.headers);
       if (!session) throw new ApiError(401, "Please sign in.");
+      // As if the route did not exist.
+      if (options.operator && !session.isOperator) throw notFound();
       if (options.role === "OWNER" && session.role !== "OWNER") {
         throw new ApiError(403, "Only an owner can do this.");
       }

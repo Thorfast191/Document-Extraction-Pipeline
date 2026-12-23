@@ -3,12 +3,10 @@ import { z } from "zod";
 import { withTenant } from "@dep/db";
 import { recordAudit } from "@dep/review";
 import { authedRoute, limit, readJson } from "../../../../lib/http";
+import { EmailAddress } from "../../../../lib/input";
 import { createInvitation } from "../../../../lib/team";
 
-const Body = z.object({
-  email: z.email("Enter a valid email address.").max(254),
-  role: z.enum(["OWNER", "REVIEWER"]),
-});
+const Body = z.object({ email: EmailAddress, role: z.enum(["OWNER", "REVIEWER"]) });
 
 export const POST = authedRoute(
   async ({ req, session }) => {

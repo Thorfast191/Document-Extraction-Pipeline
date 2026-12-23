@@ -7,6 +7,7 @@
 #   inbox.sh <env> status                     what runs, and what is wrong
 #   inbox.sh <env> logs [service]
 #   inbox.sh <env> company "Name" owner@example.com
+#   inbox.sh <env> admin add|remove <email>   who may open the admin pages
 #   inbox.sh <env> test-email                 checks that alerts reach you
 #   inbox.sh staging attack                   the attack tests, against the running site
 #   inbox.sh <env> backup                     make one now
@@ -193,6 +194,7 @@ case "$command" in
     ;;
   logs) running logs --tail 200 "$@" ;;
   company) running run --rm admin node_modules/.bin/tsx scripts/create-company.ts "$@" ;;
+  admin) running run --rm admin node_modules/.bin/tsx scripts/set-operator.ts "$@" ;;
   test-email) running exec -T monitor node_modules/.bin/tsx scripts/monitor.ts --test-email ;;
   backup) running run --rm --no-deps backup backup.sh ;;
   backups) running run --rm --no-deps restore restore.sh list ;;

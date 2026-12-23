@@ -549,8 +549,19 @@ model User {
   sessions   Session[]
   accounts   Account[]
   membership Membership?
+  operator   Operator?
 
   @@map("users")
+}
+
+/// Someone who runs the service and may open the admin pages. The website can only read this list.
+model Operator {
+  userId    String   @id @map("user_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("operators")
 }
 
 model Session {

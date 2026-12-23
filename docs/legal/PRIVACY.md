@@ -31,6 +31,10 @@ that uploads them is responsible for being allowed to do so.
 - **[Backup storage provider], [country]** stores backups that we encrypt first. It cannot read them.
 - **[Email provider]** delivers invitations, password resets and alerts. Never invoices.
 
+**Our own staff** see your company's name, the email addresses of its owners, and how many invoices it has
+and what reading them cost. The website does not show them your invoices. [Who can reach the server and its database,
+and when they would look at an invoice.]
+
 We do not sell data, and nobody else gets it unless the law forces us.
 
 ## Deleting

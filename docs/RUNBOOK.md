@@ -93,7 +93,14 @@ pnpm worker
   removes all invoices, files, people and history at once. What the AI cost per month stays,
   under an id that no longer belongs to anyone. Older backups still hold the data.
 
-- **New company:** `pnpm company:create "Name" owner@example.com`. There is no public sign-up.
+- **New company:** on the admin page, or `pnpm company:create "Name" owner@example.com`. There is no
+  public sign-up.
+- **Admins** run the service. They see every company with its counts, costs and problems, can add a
+  company and change its AI limit, but never see what is on an invoice. Only a command can make someone
+  an admin, not the website: `pnpm admin:add you@example.com`, or `admin:remove`. The person needs an
+  account first, so create your own company and accept its invitation. Then **Admin** appears in the menu.
+- **An admin can replace the owner's invitation only until someone joins.** Otherwise they could invite
+  themselves and read a customer's invoices.
 - **New team member:** an owner invites them in Settings. Links work once, for 7 days.
 - Links are emailed when `SMTP_URL` and `EMAIL_FROM` are set. Until then they are shown to
   the person who created them.

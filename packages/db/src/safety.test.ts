@@ -56,6 +56,16 @@ describe("database configuration safety", () => {
     }
   });
 
+  it("lets nobody make themselves an operator, and only the login side read usage", async () => {
+    await expect(authDb().operator.create({ data: { userId: "any" } })).rejects.toThrow(/permission denied/);
+    await expect(authDb().operator.deleteMany()).rejects.toThrow(/permission denied/);
+    await expect(withTenant("any", (tx) => tx.operator.findMany())).rejects.toThrow(/permission denied/);
+    const usage = `SELECT * FROM operator_company_usage('2026-01')`;
+    await expect(withTenant("any", (tx) => tx.$queryRawUnsafe(usage))).rejects.toThrow(/permission denied/);
+    await expect(connect(process.env.WORKER_DATABASE_URL).$queryRawUnsafe(usage)).rejects.toThrow(/permission denied/);
+    await expect(authDb().$queryRawUnsafe(usage)).resolves.toBeInstanceOf(Array);
+  });
+
   it("keeps logins and invoices apart", async () => {
     await expect(withTenant("any", (tx) => tx.user.findMany())).rejects.toThrow(/permission denied/);
     await expect(withTenant("any", (tx) => tx.tenant.findMany())).rejects.toThrow(/permission denied/);

@@ -11,6 +11,8 @@ export interface SessionContext {
   tenantId: string;
   companyName: string;
   role: MemberRole;
+  /** Runs the service, and may open the admin pages. Looked up on every request, so taking it away works at once. */
+  isOperator: boolean;
 }
 
 export async function getSession(requestHeaders: Headers): Promise<SessionContext | null> {
@@ -18,7 +20,7 @@ export async function getSession(requestHeaders: Headers): Promise<SessionContex
   if (!session) return null;
   const membership = await authDb().membership.findUnique({
     where: { userId: session.user.id },
-    include: { tenant: true },
+    include: { tenant: true, user: { select: { operator: true } } },
   });
   if (!membership) return null;
   return {
@@ -28,6 +30,7 @@ export async function getSession(requestHeaders: Headers): Promise<SessionContex
     tenantId: membership.tenantId,
     companyName: membership.tenant.name,
     role: membership.role,
+    isOperator: membership.user.operator !== null,
   };
 }
 

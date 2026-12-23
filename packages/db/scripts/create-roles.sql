@@ -53,7 +53,11 @@ GRANT SELECT, INSERT, UPDATE, DELETE
   ON users, sessions, accounts, verifications, memberships, invitations, rate_limits
   TO dep_auth;
 -- DELETE only works on a company whose invoices are already gone: foreign keys see to that.
-GRANT SELECT, UPDATE, DELETE ON tenants TO dep_auth;
+GRANT SELECT, INSERT, UPDATE, DELETE ON tenants TO dep_auth;
+-- The admin pages: who may open them, and counts per company. Nobody can make themselves an operator.
+GRANT SELECT ON operators TO dep_auth;
+REVOKE ALL ON FUNCTION operator_company_usage(TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION operator_company_usage(TEXT) TO dep_auth;
 
 -- dep_worker: hands out documents to read, across companies. The reading itself runs as dep_app.
 REVOKE ALL ON FUNCTION worker_claim_document(TEXT, INTEGER), worker_ai_spending(TEXT, TEXT), worker_queue_health() FROM PUBLIC;

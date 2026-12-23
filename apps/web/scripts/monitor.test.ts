@@ -10,7 +10,8 @@ import { currentMonth } from "../lib/ai-budget";
 import { sendEmail } from "../lib/email";
 import { logError } from "../lib/log";
 import { closeAll, makeCompany, noParams, pngBytes, removeCompany, request, uploadFor, type Company } from "../test/harness";
-import { findProblems, tellOwner } from "./monitor";
+import { monitorReport } from "../lib/operator";
+import { findProblems, publish, tellOwner } from "./monitor";
 
 vi.mock("../lib/email", () => ({ sendEmail: vi.fn(() => Promise.resolve(true)) }));
 
@@ -99,6 +100,13 @@ describe("monitor", () => {
     await tellOwner(down);
     expect(await tellOwner(down)).not.toBeNull();
     expect(sendEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows the admin page what it found", async () => {
+    await publish([{ key: "website", text: "Down." }]);
+    expect(await monitorReport()).toEqual({ state: "problems", minutesAgo: 0, problems: ["Down."] });
+    await publish([]);
+    expect(await monitorReport()).toEqual({ state: "ok", minutesAgo: 0 });
   });
 
   it("the health check says only whether the site works", async () => {

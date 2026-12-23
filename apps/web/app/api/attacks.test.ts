@@ -57,6 +57,7 @@ interface Attack {
   expect: 404 | 400 | "own-company-only";
 }
 
+const ATTACK_COMPANY = `Attack ${randomUUID()}`;
 const byDocument = (t: Target) => ({ documentId: t.document.documentId });
 
 const PROTECTED: Attack[] = [
@@ -107,6 +108,15 @@ const PROTECTED: Attack[] = [
   },
   { route: "DELETE team/invitations/[invitationId]", ownerOnly: true, params: (t) => ({ invitationId: t.invitationId }), expect: 404 },
   { route: "DELETE team/members/[userId]", ownerOnly: true, params: (t) => ({ userId: t.userId }), expect: 404 },
+  // For the people who run the service. To everyone else these do not exist.
+  { route: "POST admin/companies", json: () => ({ name: ATTACK_COMPANY, ownerEmail: `${randomUUID()}@example.test` }), expect: 404 },
+  { route: "PATCH admin/companies/[companyId]", params: (t) => ({ companyId: t.tenantId }), json: () => ({ monthlyLimitUsd: 0 }), expect: 404 },
+  {
+    route: "POST admin/companies/[companyId]/invitation",
+    params: (t) => ({ companyId: t.tenantId }),
+    json: () => ({ email: `${randomUUID()}@example.test` }),
+    expect: 404,
+  },
 ];
 
 /** Work without a login on purpose. Each is covered in accounts.test.ts. */
@@ -227,8 +237,20 @@ describe("attacks", () => {
     const sources = [...filesUnder(path.join(WEB, "app"), /\.tsx?$/), ...filesUnder(path.join(WEB, "lib"), /\.tsx?$/)];
     for (const file of sources.filter((f) => !f.includes(".test."))) {
       const text = readFileSync(file, "utf8");
-      if (!file.endsWith("lib/company.ts")) expect(text, file).not.toMatch(/@dep\/db\/(admin|worker)/);
-      if (file.includes("/app/")) expect(text, file).not.toMatch(/lib\/company"/);
+      expect(text, file).not.toMatch(/@dep\/db\/(admin|worker)/);
+    }
+  });
+
+  it("only admins reach what is about every company", () => {
+    const files = filesUnder(path.join(WEB, "app"), /\.tsx?$/).filter((f) => !f.includes(".test."));
+    const admin = files.filter((f) => /\/admin\//.test(f));
+    expect(admin.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const text = readFileSync(file, "utf8");
+      // Values, not types: a type cannot reach anything.
+      if (!admin.includes(file)) expect(text, file).not.toMatch(/^import \{.*lib\/(operator|company)"/m);
+      else if (file.endsWith("page.tsx")) expect(text, file).toContain("if (!session.isOperator) notFound();");
+      else if (file.endsWith("route.ts")) expect(text, file).toContain("{ operator: true }");
     }
   });
 
@@ -262,6 +284,10 @@ describe("attacks", () => {
       expect(body).not.toContain(a.tenantId);
     }
     expect(await snapshot(b.tenantId)).toBe(before);
+  });
+
+  it("none of these attacks added a company", async () => {
+    expect(await adminPrisma.tenant.count({ where: { name: ATTACK_COMPANY } })).toBe(0);
   });
 
   it.each(PROTECTED.filter((p) => !p.route.startsWith("GET")))("$route: refuses other websites", async (attack) => {

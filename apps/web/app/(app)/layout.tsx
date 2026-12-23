@@ -15,7 +15,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </Link>
         <nav aria-label="Main">
           <Link href="/">Invoices</Link>
+          <Link href="/dashboard">Dashboard</Link>
           <Link href="/settings">Settings</Link>
+          {session.isOperator && <Link href="/admin">Admin</Link>}
         </nav>
         <span className="company">{session.companyName}</span>
         <SignOutButton />

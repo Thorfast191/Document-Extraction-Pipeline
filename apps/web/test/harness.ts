@@ -92,6 +92,11 @@ export async function makeCompany(name: string): Promise<Company> {
   return { tenantId, name, owner, reviewer };
 }
 
+/** What `pnpm admin:add` does. */
+export async function makeOperator(person: Person): Promise<void> {
+  await adminPrisma.operator.create({ data: { userId: person.userId } });
+}
+
 export function pngBytes(width = 40, height = 20): Buffer {
   return createCanvas(width, height).toBuffer("image/png");
 }

@@ -20,6 +20,7 @@ pnpm eval             # per-field accuracy against the labelled set (--save writ
 pnpm db:migrate
 pnpm worker           # extraction job worker
 pnpm company:create   # new company + owner invitation (there is no public sign-up)
+pnpm admin:add        # let someone with an account open /admin (admin:remove takes it away)
 ```
 
 Use `pnpm`. Never `npm` or `yarn`.
@@ -77,6 +78,9 @@ hiding a 60% total-amount field is a failed product.
   (`apps/web/lib/session.ts`). Never read `tenantId` or `correctedBy` from a URL, body or header.
 - Every API route is wrapped in `authedRoute` and listed in `apps/web/app/api/attacks.test.ts`,
   which fails for a route that is missing. Every page calls `requirePageSession()`.
+- `/api/admin` routes and `/admin` pages are for operators only (`{ operator: true }`, `session.isOperator`).
+  They are the one place where a company id comes from the URL. They get counts and costs from
+  `operator_company_usage`, and must never show or reach invoice data. The web app cannot make someone an operator.
 - `@dep/db/admin` bypasses tenant isolation. Operator scripts and tests only, never the web app.
 - `@dep/db/worker` hands out documents of every company. The worker only, never the web app.
 - Never log invoice contents, field values or file names. Use `apps/web/lib/log.ts`.

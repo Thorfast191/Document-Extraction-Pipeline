@@ -86,6 +86,13 @@ async function recentErrors(): Promise<number> {
   return count;
 }
 
+/** For the admin page, which cannot run these checks itself. Renamed into place, so it never reads half a file. */
+export async function publish(problems: Problem[]): Promise<void> {
+  const file = statusFile("problems.json");
+  await writeFile(`${file}.new`, JSON.stringify({ at: new Date(), problems }));
+  await rename(`${file}.new`, file);
+}
+
 /** Writes to the owner when something changes, and once a day while it stays broken. Returns the email, if any. */
 export async function tellOwner(problems: Problem[], now = Date.now()): Promise<{ subject: string; text: string } | null> {
   const file = statusFile("monitor.json");
@@ -132,6 +139,7 @@ async function main(): Promise<void> {
       console.log(problems.length === 0 ? "No problems." : problems.map((p) => `- ${p.text}`).join("\n"));
       break;
     }
+    await publish(problems).catch(() => logInfo("monitor.publish-failed"));
     await tellOwner(problems).catch(() => logInfo("monitor.failed"));
     // A service outside this server warns when these stop: nothing here can report that the server itself is gone.
     if (process.env.HEARTBEAT_URL && !problems.some((p) => p.key === "website")) {

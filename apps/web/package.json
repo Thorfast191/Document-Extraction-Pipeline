@@ -10,6 +10,8 @@
     "worker": "tsx scripts/worker.ts",
     "monitor": "tsx scripts/monitor.ts",
     "company:create": "tsx scripts/create-company.ts",
+    "admin:add": "tsx scripts/set-operator.ts add",
+    "admin:remove": "tsx scripts/set-operator.ts remove",
     "e2e": "playwright test"
   },
   "dependencies": {

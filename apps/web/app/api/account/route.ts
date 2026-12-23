@@ -2,13 +2,9 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { renameCompany } from "../../../lib/account";
 import { authedRoute, readJson } from "../../../lib/http";
+import { CompanyName } from "../../../lib/input";
 
-const Body = z.object({
-  companyName: z
-    .string()
-    .transform((name) => name.replace(/\p{C}/gu, "").trim())
-    .pipe(z.string().min(1, "Enter a company name.").max(100, "Use at most 100 characters.")),
-});
+const Body = z.object({ companyName: CompanyName });
 
 export const PATCH = authedRoute(
   async ({ req, session }) => {

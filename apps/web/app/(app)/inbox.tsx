@@ -9,10 +9,10 @@ import { downloadExport } from "../_ui/download";
 import { StatusBadge } from "../_ui/status-badge";
 import { UploadArea } from "./upload-area";
 
-export function Inbox({ initial }: { initial: DocumentList }) {
+export function Inbox({ initial, initialGroup }: { initial: DocumentList; initialGroup: StatusGroup | null }) {
   const [list, setList] = useState(initial);
   const [query, setQuery] = useState("");
-  const [group, setGroup] = useState<StatusGroup | null>(null);
+  const [group, setGroup] = useState(initialGroup);
   const [page, setPage] = useState(1);
   const [problem, setProblem] = useState<string | null>(null);
   /** Approved invoices ticked for export. Kept while moving between pages and filters. */

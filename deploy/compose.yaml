@@ -47,6 +47,9 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:?}
       SMTP_URL: ${SMTP_URL:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
+      # Shown on the admin page. The worker is what keeps to them.
+      AI_LIMIT_PER_BUSINESS_USD: ${AI_LIMIT_PER_BUSINESS_USD:?}
+      AI_LIMIT_TOTAL_USD: ${AI_LIMIT_TOTAL_USD:?}
     volumes: ["storage:/data/storage", "status:/data/status"]
     networks: [inside, outside]
     # Only this server can reach it. The proxy in front of it adds HTTPS.

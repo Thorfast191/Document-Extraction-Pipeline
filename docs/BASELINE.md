@@ -125,6 +125,9 @@ the rotation tag in the less common byte order were read sideways.
 
 - Fixed: expired logins, with their IP address, stayed in the database forever. Now removed hourly.
 - Fixed: deleting an invoice while it was being read counted as an error, and would have sent an alert.
+- Fixed: creating two companies at the same moment on an empty database failed. The first run of the
+  attack tests on a new server does that.
+- Fixed: every deploy downloaded pnpm and Prisma's engine again, and left 4 GB of build cache behind.
 - `docs/SERVER.md` has the results of the deploy, rollback, backup and restore tests.
 
 ## Fixed in Phase 1

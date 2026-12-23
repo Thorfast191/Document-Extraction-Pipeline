@@ -61,6 +61,19 @@ restarts() {
     xargs docker inspect --format '{{.Name}} {{.RestartCount}} {{.State.Running}}'
 }
 
+# Builds in a builder of our own. It has limits, so a deploy does not slow down other projects on this
+# server, and its cache is kept small without touching theirs.
+build() {
+  docker buildx inspect invoice-inbox >/dev/null 2>&1 ||
+    docker buildx create --name invoice-inbox --driver docker-container \
+      --driver-opt "image=moby/buildkit:v0.35.2,memory=3g,memory-swap=3g,cpu-period=100000,cpu-quota=200000" >/dev/null
+  docker buildx build --builder invoice-inbox --load --quiet "$@"
+}
+finish_build() {
+  docker buildx prune --builder invoice-inbox --force --max-used-space 5gb >/dev/null
+  docker buildx stop invoice-inbox
+}
+
 one_at_a_time() {
   mkdir "$home/lock" 2>/dev/null || fail "Another deploy or restore is running. If not, remove $home/lock."
   trap 'rmdir "$home/lock"' EXIT
@@ -80,8 +93,9 @@ deploy() {
   if [ "$env" = production ] && [ -z "$(setting BACKUP_REMOTE)" ]; then fail "Production needs backups. Fill in BACKUP_REMOTE."; fi
 
   echo "== Building $version"
-  docker build --quiet --file "$code/deploy/Dockerfile" --tag "invoice-inbox:$version" "$code"
-  docker build --quiet --tag "invoice-inbox-backup:$version" "$code/deploy/backup"
+  build --file "$code/deploy/Dockerfile" --tag "invoice-inbox:$version" "$code"
+  build --tag "invoice-inbox-backup:$version" "$code/deploy/backup"
+  finish_build
 
   if [ -n "$old_version" ] && [ -n "$(setting BACKUP_REMOTE)" ]; then
     echo "== Making a backup"
@@ -159,7 +173,8 @@ attack() {
   local version folder
   read -r version folder <<<"$(state current)" || true
   [ -n "$version" ] || fail "Nothing has been deployed to $env yet."
-  docker build --quiet --target test --file "$folder/deploy/Dockerfile" --tag "invoice-inbox-test:$version" "$folder"
+  build --target test --file "$folder/deploy/Dockerfile" --tag "invoice-inbox-test:$version" "$folder"
+  finish_build
   # The tests compare all data before and after. The worker would change it by reading a file they upload.
   trap 'running start worker; rmdir "$home/lock"' EXIT
   running stop worker

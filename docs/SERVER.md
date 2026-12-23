@@ -13,6 +13,7 @@ server.** Results: the last section.
 | `monitor` | Checks everything every 5 minutes and emails you | 384 MB, 0.5 CPU |
 | `backup` | One encrypted backup a day, stored on another machine | 512 MB, 1 CPU |
 | `proxy` | HTTPS. Only if nothing else on the server does that already | 128 MB, 0.5 CPU |
+| the builder | Builds a new version. Runs during a deploy only | 3 GB, 2 CPU |
 
 Staging and production are two separate copies: own database, files, network, passwords and limits.
 Together they can use at most about 9 GB of memory. In practice it is far less; see the last section.
@@ -28,8 +29,9 @@ get only the passwords they need. The database's admin password is used by deplo
 Nothing here has been done yet. Each step needs the owner's approval.
 
 1. **Look first, change nothing:** free memory and disk, what else runs, which ports are taken. Needed:
-   Docker with Compose, about 2 GB of free memory for one environment, and 20 GB of free disk. One
-   version takes about 1.7 GB, and each environment keeps two.
+   Docker 28 or newer with Compose and Buildx, about 2 GB of free memory for one environment and 3 GB more
+   during a deploy, and 20 GB of free disk. One version takes about 1.7 GB, each environment keeps two, and
+   the build cache is kept under 5 GB.
 2. **Folder and user.** One folder, `/srv/invoice-inbox`, owned by a user that may use Docker.
 3. **Settings**, once for each environment. You fill them in; they never leave the server:
 
@@ -120,7 +122,7 @@ With Docker on a Mac (arm64), a stand-in for the AI model, a fake mailbox, and a
 | A customer: invitation email, password, upload, reading, page image | Works. No invoice text in the logs |
 | An image without text, read with text recognition | 2.6 s, worker at most 373 MB |
 | Memory of everything together, idle | Under 400 MB |
-| The attack tests against the running site | 60 of 60 |
+| The attack tests against the running site, also right after the first deploy | 60 of 60 |
 | Deploy where the website does not start | Old version back by itself, exit code 1 |
 | Deploy where only the worker crashes | Old version back by itself, exit code 1 |
 | Good deploy, then `rollback` | Rollback took 17 s, data kept |
@@ -131,6 +133,8 @@ With Docker on a Mac (arm64), a stand-in for the AI model, a fake mailbox, and a
 | Backups 52 and 28 days old | The first removed, the second kept |
 | HTTPS proxy with a faked `X-Forwarded-For` | Login limit still works |
 | The database container reaching the internet | Not possible |
+| Deploying a new version after the first | 86 to 187 s on a slow connection. The builder used at most 1.7 GB of memory |
+| Build cache after five deploys | Under 5 GB. The cache of other projects did not change |
 
 **Not tested:** a real server, a real domain and certificate, a real email service, a real storage
 provider, an Intel/AMD processor, and running for longer than an hour.

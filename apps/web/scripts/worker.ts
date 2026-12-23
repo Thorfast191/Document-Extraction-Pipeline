@@ -7,7 +7,7 @@ import { aiLimits, currentMonth, limitReached, PAUSED_TEXT } from "../lib/ai-bud
 import { logError, logInfo } from "../lib/log";
 import { reportStartupFailure } from "../lib/startup";
 import { checkAiConfig } from "./hosted-ai";
-import { ClaimLostError, runExtractionPipeline } from "./pipeline.js";
+import { runExtractionPipeline } from "./pipeline.js";
 
 const POLL_INTERVAL_MS = 3_000;
 /** How long a document stays taken after a worker crashes. A working one renews its claim well before. */
@@ -50,12 +50,15 @@ export async function processClaim(claim: Claim): Promise<"read" | "paused" | "r
     logInfo("document.processed", { document: id, attempt: String(attempts), result: outcome.ok ? outcome.extractionStatus : outcome.kind });
     return outcome.ok ? "read" : "failed";
   } catch (err) {
-    if (!(err instanceof ClaimLostError)) logError("worker", err, { document: id, attempt: String(attempts) });
-    return await afterFailure(err).catch((second: unknown) => {
+    const result = await afterFailure(err).catch((second: unknown) => {
       // The database is probably away. The claim runs out by itself, and the document is tried again.
       logError("worker.release", second, { document: id });
       return "retry" as const;
     });
+    // Someone deleted the invoice while it was being read, or another worker has it. The owner needs no alert.
+    if (result === "dropped") logInfo("document.dropped", { document: id, error: err instanceof Error ? err.name : "unknown" });
+    else logError("worker", err, { document: id, attempt: String(attempts) });
+    return result;
   } finally {
     clearInterval(renewal);
   }

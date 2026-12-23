@@ -5,7 +5,8 @@ Commands were re-run from a clean database on macOS (PostgreSQL 18, Node 24, pnp
 
 ## Set up a local environment
 
-There is no deploy target yet; this repo has only ever run locally.
+This is for your own computer. For a server: `docs/SERVER.md`. When something goes wrong there:
+`docs/INCIDENT.md`.
 
 You need Node 22+, pnpm, PostgreSQL 17+ and Ollama. On macOS:
 
@@ -101,11 +102,9 @@ pnpm worker
 
 ## Roll back
 
-- **Schema/migration**: Prisma migrations are additive-only (CLAUDE.md) — there is no
-  `db:migrate:down`. Rolling back a bad migration means writing and applying a new
-  forward migration that undoes it, not reverting the migration file in place.
-- **Application code**: standard `git revert` / redeploy of the previous commit. No
-  release/version tagging exists yet to name "the previous deploy."
+- **On a server:** one command, `docs/SERVER.md`.
+- **The database** is never rolled back. Migrations only add things, so older code keeps working.
+  To undo a bad migration, write a new one.
 
 ## Reprocess a batch
 
@@ -171,9 +170,12 @@ Needs `pg_dump`/`pg_restore` reachable — set `PG_BIN_DIR` if they're not on PA
 Windows even when installed; the scripts also check the standard
 `C:\Program Files\PostgreSQL\<version>\bin` locations automatically).
 
-There is no automated/scheduled backup — this is a manual, on-demand script today.
+These two commands are for your own computer, and their backups are not encrypted. A server makes its
+own encrypted backup every day: `docs/SERVER.md`.
 
 ## Rotate keys
+
+On a server: `docs/SERVER.md`, "Change a password, key or limit". On your own computer:
 
 - **`AUTH_SECRET`**: replace it and restart. Everyone has to sign in again.
 - **Database credentials** (`dep_app`, `dep_auth`, `dep_worker`, and the admin role used for

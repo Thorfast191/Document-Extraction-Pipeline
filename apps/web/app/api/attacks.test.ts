@@ -16,6 +16,7 @@ import {
   pngBytes,
   removeCompany,
   request,
+  RUNNING_SITE,
   seedDocument,
   snapshot,
   type Company,
@@ -29,6 +30,9 @@ import {
  *
  * Every route must be listed below. Adding a route without listing it, or
  * without a login check, fails this file.
+ *
+ * With ATTACK_URL set, the same requests go to a running site over the network:
+ * deploy/inbox.sh staging attack.
  */
 type Handler = (req: NextRequest, ctx: { params: Promise<Record<string, string>> }) => Promise<Response>;
 
@@ -107,6 +111,7 @@ const PROTECTED: Attack[] = [
 
 /** Work without a login on purpose. Each is covered in accounts.test.ts. */
 const PUBLIC = [
+  "GET health",
   "POST auth/sign-in",
   "POST auth/sign-out",
   "POST auth/forgot-password",
@@ -163,20 +168,37 @@ describe("attacks", () => {
     };
   }
 
-  async function call(attack: Attack, target: Target, options: { cookie?: string; origin?: string | null }): Promise<Response> {
-    const [method = "", folder = ""] = attack.route.split(" ");
-    const handler = routes.get(attack.route);
-    if (!handler) throw new Error(`No such route: ${attack.route}`);
-    const params = attack.params?.(target) ?? {};
-    const url = folder.replace(/\[(\w+)\]/g, (_, name: string) => params[name] ?? "");
-    // Every attack also claims the target's company outright. It must always be ignored.
-    const req = request(`/api/${url}?tenantId=${target.tenantId}${attack.query ?? ""}`, {
+  async function send(
+    route: string,
+    params: Record<string, string> | undefined,
+    options: { query?: string; json?: unknown; form?: FormData; cookie?: string; origin?: string | null },
+  ): Promise<Response> {
+    const { query = "", ...rest } = options;
+    const [method = "", folder = ""] = route.split(" ");
+    const handler = routes.get(route);
+    if (!handler) throw new Error(`No such route: ${route}`);
+    const url = folder.replace(/\[(\w+)\]/g, (_, name: string) => encodeURIComponent(params?.[name] ?? ""));
+    const req = request(`/api/${url}${query}`, { method, ...rest });
+    if (!RUNNING_SITE) return handler(req, params ? { params: Promise.resolve(params) } : noParams);
+    const { pathname, search } = new URL(req.url);
+    const headers = new Headers(req.headers);
+    headers.delete("content-length");
+    return fetch(`${RUNNING_SITE}${pathname}${search}`, {
       method,
+      headers,
+      body: req.body ? await req.arrayBuffer() : undefined,
+      redirect: "manual",
+    });
+  }
+
+  function call(attack: Attack, target: Target, options: { cookie?: string; origin?: string | null }): Promise<Response> {
+    return send(attack.route, attack.params?.(target), {
+      // Every attack also claims the target's company outright. It must always be ignored.
+      query: `?tenantId=${target.tenantId}${attack.query ?? ""}`,
       json: attack.json?.(target),
       form: attack.form?.(target),
       ...options,
     });
-    return handler(req, attack.params ? { params: Promise.resolve(params) } : noParams);
   }
 
   beforeAll(async () => {
@@ -257,35 +279,28 @@ describe("attacks", () => {
   });
 
   it("cannot mix another company's invoice into an export or a correction", async () => {
-    const mixed = routes.get("POST exports");
-    const res = await mixed?.(
-      request("/api/exports", {
-        method: "POST",
-        cookie: a.owner.cookie,
-        json: { documentIds: [targetA.approved.documentId, targetB.approved.documentId], format: "JSON" },
-      }),
-      noParams,
-    );
-    expect(res?.status).toBe(404);
+    const res = await send("POST exports", undefined, {
+      cookie: a.owner.cookie,
+      json: { documentIds: [targetA.approved.documentId, targetB.approved.documentId], format: "JSON" },
+    });
+    expect(res.status).toBe(404);
 
-    const correction = routes.get("POST documents/[documentId]/corrections");
     const params = { documentId: targetA.document.documentId };
     const before = await snapshot(b.tenantId);
     for (const valueId of [targetB.document.totalId, targetB.document.lineValueId]) {
-      const answer = await correction?.(
-        request("/x", { method: "POST", cookie: a.owner.cookie, json: { valueId, value: "1" } }),
-        { params: Promise.resolve(params) },
-      );
-      expect(answer?.status).toBe(404);
+      const answer = await send("POST documents/[documentId]/corrections", params, {
+        cookie: a.owner.cookie,
+        json: { valueId, value: "1" },
+      });
+      expect(answer.status).toBe(404);
     }
     expect(await snapshot(b.tenantId)).toBe(before);
   });
 
   it("odd ids are refused without an error", async () => {
-    const image = routes.get("GET pages/[pageId]/image");
-    for (const pageId of ["../../etc/passwd", "%00", "a".repeat(500), "' OR 1=1 --", ""]) {
-      const res = await image?.(request("/x", { cookie: a.owner.cookie }), { params: Promise.resolve({ pageId }) });
-      expect(res?.status).toBe(404);
+    for (const pageId of ["../../etc/passwd", "%00", "a".repeat(500), "' OR 1=1 --", "a"]) {
+      const res = await send("GET pages/[pageId]/image", { pageId }, { cookie: a.owner.cookie });
+      expect(res.status, pageId).toBe(404);
     }
   });
 

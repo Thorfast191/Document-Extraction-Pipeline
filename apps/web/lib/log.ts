@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { appendFileSync } from "node:fs";
 
 /**
  * Logging that is safe in production: ids, error types and code locations only.
@@ -14,8 +15,20 @@ export function logError(where: string, err: unknown, ids: Record<string, string
     .filter((line) => /^\s+at /.test(line))
     .slice(0, 6)
     .map((line) => line.trim());
-  console.error(JSON.stringify({ level: "error", where, reference, name: error.name, code, ...ids, frames }));
+  const line = JSON.stringify({ level: "error", at: new Date().toISOString(), where, reference, name: error.name, code, ...ids, frames });
+  console.error(line);
+  countForMonitor(line);
   return reference;
+}
+
+/** The monitor counts these lines and emails the owner. */
+function countForMonitor(line: string): void {
+  if (!process.env.STATUS_DIR) return;
+  try {
+    appendFileSync(`${process.env.STATUS_DIR}/errors.log`, `${line}\n`);
+  } catch {
+    // The line is in the normal log already, and logging must never break a request.
+  }
 }
 
 export function logInfo(event: string, fields: Record<string, string | number | boolean | null> = {}): void {

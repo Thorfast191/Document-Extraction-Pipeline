@@ -8,17 +8,21 @@ import { NextRequest } from "next/server";
 import { authDb, type MemberRole } from "@dep/db";
 import { adminPrisma } from "@dep/db/admin";
 import type { Claim } from "@dep/db/worker";
-import { putFile, documentKey } from "@dep/storage";
+import { deleteKey, documentKey, putFile, tenantKey } from "@dep/storage";
 import { POST as signInRoute } from "../app/api/auth/sign-in/route";
 import { createCompany } from "../lib/company";
 import { deleteDocumentRows } from "../lib/documents";
 import { acceptInvitation, createInvitation } from "../lib/team";
 
-process.env.STORAGE_DIR = mkdtempSync(path.join(os.tmpdir(), "invoice-inbox-test-"));
-process.env.AUTH_SECRET ??= "test-secret-that-is-long-enough-123456";
-process.env.APP_URL = "http://localhost:3000";
+/** Set when the attack tests run against a site that is really running. Then its own files and settings are used. */
+export const RUNNING_SITE = process.env.ATTACK_URL;
+if (!RUNNING_SITE) {
+  process.env.STORAGE_DIR = mkdtempSync(path.join(os.tmpdir(), "invoice-inbox-test-"));
+  process.env.AUTH_SECRET ??= "test-secret-that-is-long-enough-123456";
+  process.env.APP_URL = "http://localhost:3000";
+}
 
-export const ORIGIN = "http://localhost:3000";
+export const ORIGIN = new URL(process.env.APP_URL ?? "").origin;
 export const PASSWORD = "correct horse battery staple";
 
 export interface Person {
@@ -246,9 +250,10 @@ export async function removeCompany(tenantId: string): Promise<void> {
   await adminPrisma.schemaVersion.deleteMany({ where: { tenantId } });
   await adminPrisma.schema.deleteMany({ where: { tenantId } });
   await adminPrisma.tenant.deleteMany({ where: { id: tenantId } });
+  await deleteKey(tenantKey(tenantId));
 }
 
 export async function closeAll(): Promise<void> {
-  await rm(process.env.STORAGE_DIR ?? "", { recursive: true, force: true });
+  if (!RUNNING_SITE) await rm(process.env.STORAGE_DIR ?? "", { recursive: true, force: true });
   await adminPrisma.$disconnect();
 }

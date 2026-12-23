@@ -1,16 +1,32 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, describe, expect, it } from "vitest";
 import { authDb } from "./client.js";
-import { clearOldRateLimits, consumeRateLimit } from "./rate-limit.js";
+import { clearOldLoginData, consumeRateLimit } from "./rate-limit.js";
 
 const prefix = `test:${randomUUID()}`;
 afterAll(() => authDb().rateLimit.deleteMany({ where: { key: { startsWith: prefix } } }));
 
-it("clears counters from days ago and keeps the ones in use", async () => {
+it("clears old counters and sessions, and keeps the ones in use", async () => {
   const [old, recent] = [`${prefix}:old`, `${prefix}:recent`];
   for (const key of [old, recent]) await consumeRateLimit(key, { limit: 5, windowSeconds: 60 });
   await authDb().rateLimit.update({ where: { key: old }, data: { windowStart: new Date(Date.now() - 25 * 3_600_000) } });
-  await clearOldRateLimits();
+  const user = await authDb().user.create({
+    data: {
+      id: randomUUID(),
+      name: "Test",
+      email: `${randomUUID()}@example.test`,
+      sessions: {
+        create: [
+          { id: randomUUID(), token: `${prefix}:expired`, expiresAt: new Date(Date.now() - 1_000) },
+          { id: randomUUID(), token: `${prefix}:valid`, expiresAt: new Date(Date.now() + 60_000) },
+        ],
+      },
+    },
+    include: { sessions: true },
+  });
+  await clearOldLoginData();
+  expect(await authDb().session.findMany({ where: { userId: user.id }, select: { token: true } })).toEqual([{ token: `${prefix}:valid` }]);
+  await authDb().user.delete({ where: { id: user.id } });
   expect(await authDb().rateLimit.findMany({ where: { key: { in: [old, recent] } }, select: { key: true } })).toEqual([{ key: recent }]);
 });
 

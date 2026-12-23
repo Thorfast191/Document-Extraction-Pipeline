@@ -121,6 +121,12 @@ the rotation tag in the less common byte order were read sideways.
 - To measure: a field that is simply not on the invoice, such as a due date, lowers the score as if it
   were doubtful. That sends good invoices to a person.
 
+## Found while preparing Phase 6 (2026-12-23)
+
+- Fixed: expired logins, with their IP address, stayed in the database forever. Now removed hourly.
+- Fixed: deleting an invoice while it was being read counted as an error, and would have sent an alert.
+- `docs/SERVER.md` has the results of the deploy, rollback, backup and restore tests.
+
 ## Fixed in Phase 1
 
 - Nothing created the `dep_app` role, so the runbook failed on a new database. Added

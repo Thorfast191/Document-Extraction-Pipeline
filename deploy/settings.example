@@ -1,0 +1,50 @@
+# Settings of one environment. On the server: <INBOX_HOME>/staging/settings and <INBOX_HOME>/production/settings.
+# Make a copy with new passwords already filled in:  sh deploy/new-settings.sh > <INBOX_HOME>/staging/settings
+# Then replace every remaining <placeholder>. Never use the same value in both environments.
+# A value with a $ or # in it needs 'single quotes' around it.
+
+# --- Made by new-settings.sh
+DB_ADMIN_PASSWORD=<random>
+DEP_APP_PASSWORD=<random>
+DEP_AUTH_PASSWORD=<random>
+DEP_WORKER_PASSWORD=<random>
+AUTH_SECRET=<random>
+
+# --- Website
+APP_URL=https://<domain>
+# A free port on the server. Different for staging and production.
+WEB_PORT=<port>
+# Only if nothing else on the server uses ports 80 and 443: remove the # and fill in the domain.
+#COMPOSE_PROFILES=https
+#SITE=<domain>
+
+# --- Email: invitations, password resets and alerts to you
+SMTP_URL=smtps://<user>:<password>@<host>:465
+EMAIL_FROM=Invoice Inbox <no-reply@<domain>>
+ALERT_EMAIL=<your-address>
+# A check outside this server that warns you when these calls stop. Optional but strongly advised.
+HEARTBEAT_URL=
+
+# --- AI model. Read docs/AI-PROVIDERS.md first.
+LLM_PROVIDER=anthropic
+EXTRACT_MODEL=<model>
+ANTHROPIC_API_KEY=<key>
+AI_LIMIT_PER_BUSINESS_USD=5
+AI_LIMIT_TOTAL_USD=20
+# Empty: only the sample files in fixtures/. "all": customer files too. Only after the go-live gate.
+HOSTED_AI_DOCUMENTS=
+# "on" approves invoices without a person. Leave empty until docs/ACCURACY.md says it is safe.
+AUTO_APPROVE=
+
+# --- Backups, on another machine. Make the key pair on your own computer: age-keygen -o invoice-inbox.key
+# The public key goes here. The file with the private key never goes on the server.
+BACKUP_PUBLIC_KEY=<age1...>
+BACKUP_REMOTE=offsite:<bucket>/invoice-inbox-staging
+BACKUP_KEEP_DAYS=30
+BACKUP_HOUR=2
+OFFSITE_TYPE=s3
+OFFSITE_PROVIDER=<Cloudflare, AWS, Other>
+OFFSITE_ENDPOINT=https://<endpoint>
+OFFSITE_REGION=auto
+OFFSITE_ACCESS_KEY_ID=<id>
+OFFSITE_SECRET_ACCESS_KEY=<secret>

@@ -1,4 +1,4 @@
-import { assertSafeDatabaseConfig, clearOldRateLimits, UnsafeDatabaseConfigError } from "@dep/db";
+import { assertSafeDatabaseConfig, clearOldLoginData, UnsafeDatabaseConfigError } from "@dep/db";
 import { storageRoot } from "@dep/storage";
 import { appUrl, authSecret } from "./env";
 import { logError } from "./log";
@@ -21,7 +21,7 @@ export async function checkStartup(): Promise<void> {
     reportStartupFailure(err);
     process.exit(1);
   }
-  const cleanUp = () => void clearOldRateLimits().catch((err: unknown) => logError("rate-limits.clear", err));
+  const cleanUp = () => void clearOldLoginData().catch((err: unknown) => logError("login-data.clear", err));
   cleanUp();
   setInterval(cleanUp, 3_600_000).unref();
 }

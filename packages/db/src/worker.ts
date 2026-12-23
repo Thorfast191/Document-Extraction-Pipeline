@@ -43,3 +43,11 @@ export async function aiSpending(
     totalUsd: Number(row?.total_usd ?? 0),
   };
 }
+
+/** For the monitor: is anything waiting that should have been read by now? */
+export async function queueHealth(): Promise<{ waiting: number; oldestWaitSeconds: number; failedLastDay: number }> {
+  const db = await workerDb();
+  const [row] = await db.$queryRaw<Array<{ waiting: number; oldest_wait_seconds: number; failed_last_day: number }>>`
+    SELECT * FROM worker_queue_health()`;
+  return { waiting: row?.waiting ?? 0, oldestWaitSeconds: row?.oldest_wait_seconds ?? 0, failedLastDay: row?.failed_last_day ?? 0 };
+}

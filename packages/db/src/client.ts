@@ -76,3 +76,13 @@ export async function withTenant<T>(
     return fn(tx);
   });
 }
+
+/** Can the website reach its data? For the health check: never throws, and says no more than yes or no. */
+export async function databaseAnswers(): Promise<boolean> {
+  try {
+    await Promise.all([client("app").$queryRaw`SELECT 1`, client("auth").$queryRaw`SELECT 1`]);
+    return true;
+  } catch {
+    return false;
+  }
+}

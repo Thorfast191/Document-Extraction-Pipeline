@@ -7,9 +7,10 @@ export interface RateLimitRule {
 
 const KEEP_HOURS = 24;
 
-/** Removes counters nobody has touched for a day. No rule looks back that far. */
-export async function clearOldRateLimits(): Promise<number> {
-  return authDb().$executeRaw`DELETE FROM rate_limits WHERE window_start < now() - make_interval(hours => ${KEEP_HOURS}::int)`;
+/** Removes sessions that have run out, and counters nobody has touched for a day. No rule looks back that far. */
+export async function clearOldLoginData(): Promise<void> {
+  await authDb().$executeRaw`DELETE FROM rate_limits WHERE window_start < now() - make_interval(hours => ${KEEP_HOURS}::int)`;
+  await authDb().session.deleteMany({ where: { expiresAt: { lt: new Date() } } });
 }
 
 /**

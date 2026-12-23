@@ -70,7 +70,7 @@ export async function retryDocument(input: {
   return withTenant(tenantId, async (tx) => {
     const { count } = await tx.document.updateMany({
       where: { id: documentId, status: "FAILED" },
-      data: { status: "UPLOADED", failureReason: null, attempts: 0, nextAttemptAt: null, claimToken: null, claimedUntil: null },
+      data: { status: "UPLOADED", failureReason: null, attempts: 0, nextAttemptAt: new Date(), claimToken: null, claimedUntil: null },
     });
     if (count === 0) return (await tx.document.count({ where: { id: documentId } })) === 0 ? "NOT_FOUND" : "NOT_FAILED";
     await recordAudit(tx, { tenantId, action: "document.retried", actor: retriedBy, documentId });

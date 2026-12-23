@@ -89,6 +89,7 @@ describe("worker", () => {
       expect(waiting.nextAttemptAt?.getTime()).toBeGreaterThan(Date.now() + 20_000);
       expect(await processClaim(await claimFor(id, 3))).toBe("failed");
       expect(await load(id)).toMatchObject({ status: "FAILED", failureReason: expect.stringContaining("several tries") });
+      expect(console.error).toHaveBeenCalled();
     });
 
     it("does not repeat a request that cannot work", async () => {
@@ -128,6 +129,8 @@ describe("worker", () => {
       expect(result, JSON.stringify(vi.mocked(console.error).mock.calls)).toBe("dropped");
       expect(await adminPrisma.document.count({ where: { id } })).toBe(0);
       expect((await filesOf(company.tenantId)).filter((f) => f.includes(id))).toEqual([]);
+      // Normal use, so the owner must not get an alert about it.
+      expect(console.error).not.toHaveBeenCalled();
     });
   });
 

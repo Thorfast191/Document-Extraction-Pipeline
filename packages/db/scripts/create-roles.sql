@@ -3,7 +3,7 @@
 --
 --   dep_app    APP_DATABASE_URL    customer data, always behind row-level security
 --   dep_auth   AUTH_DATABASE_URL   logins, team membership, rate limits
---   dep_worker WORKER_DATABASE_URL  two functions that hand out work, and no table
+--   dep_worker WORKER_DATABASE_URL  three functions about the queue and spending, and no table
 --
 -- Run as the admin role after `pnpm db:migrate`, and again after any migration
 -- that adds a table. Safe to run more than once. Sets no passwords: see
@@ -56,5 +56,5 @@ GRANT SELECT, INSERT, UPDATE, DELETE
 GRANT SELECT, UPDATE, DELETE ON tenants TO dep_auth;
 
 -- dep_worker: hands out documents to read, across companies. The reading itself runs as dep_app.
-REVOKE ALL ON FUNCTION worker_claim_document(TEXT, INTEGER), worker_ai_spending(TEXT, TEXT) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION worker_claim_document(TEXT, INTEGER), worker_ai_spending(TEXT, TEXT) TO dep_worker;
+REVOKE ALL ON FUNCTION worker_claim_document(TEXT, INTEGER), worker_ai_spending(TEXT, TEXT), worker_queue_health() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION worker_claim_document(TEXT, INTEGER), worker_ai_spending(TEXT, TEXT), worker_queue_health() TO dep_worker;

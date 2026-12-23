@@ -35,7 +35,8 @@ packages/review      queue, corrections, audit trail
 packages/export      CSV, JSON, webhook, integration adapters
 packages/eval        per-field accuracy and straight-through-processing rate
 packages/storage     customer files on disk, addressed by checked keys
-apps/web             login, inbox, review UI, team settings, worker
+apps/web             login, inbox, review UI, team settings, worker, monitor
+deploy               Docker setup, backups, deploy and rollback (docs/SERVER.md)
 ```
 
 Flow: upload -> parse -> classify document type -> load schema version -> extract fields
@@ -79,6 +80,7 @@ hiding a 60% total-amount field is a failed product.
 - `@dep/db/admin` bypasses tenant isolation. Operator scripts and tests only, never the web app.
 - `@dep/db/worker` hands out documents of every company. The worker only, never the web app.
 - Never log invoice contents, field values or file names. Use `apps/web/lib/log.ts`.
+- Never deploy, or change anything on a server, without the owner's approval for that step.
 
 ## Conventions
 
